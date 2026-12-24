@@ -1,0 +1,49 @@
+{
+  "name": "bgzloop",
+  "version": "1.0.0",
+  "description": "CPU-friendly looping background animation: BGZ1 WebP frame packs + <bg-loop> web component",
+  "type": "module",
+  "main": "bgpack/bg-loop.js",
+  "exports": {
+    ".": "./bgpack/bg-loop.js",
+    "./pack.py": "./bgpack/pack.py",
+    "./unpack.py": "./bgpack/unpack.py",
+    "./view.html": "./bgpack/view.html",
+    "./spec": "./docs/BGZ1-SPEC.md"
+  },
+  "files": [
+    "bgpack/",
+    "docs/",
+    "assets/",
+    "demo/",
+    "report/",
+    "tests/",
+    "research/bench/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "convert": "python3 bgpack/pack.py",
+    "unpack": "python3 bgpack/unpack.py",
+    "view": "python3 -m http.server 8080",
+    "build:viewer": "python3 bgpack/build_view.py",
+    "test": "bash tests/run_all.sh",
+    "test:spec": "python3 tests/test_spec.py",
+    "test:e2e": "node tests/test_view.mjs && node tests/test_demo.mjs",
+    "bench": "node research/bench/bench.mjs",
+    "report": "python3 report/build_report.py"
+  },
+  "keywords": [
+    "background-animation",
+    "webp",
+    "frame-pack",
+    "offscreen-canvas",
+    "headless-chrome",
+    "low-cpu"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {}
+}

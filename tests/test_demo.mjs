@@ -1,0 +1,83 @@
+// Smoke test for bgpack/bg-loop.js in headless Chrome: exercises worker mode, pause/resume, resize, re-init, and bad frames.
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.webp': 'image/webp', '.bgz': 'application/octet-stream', '.mp4': 'video/mp4' };
+const http = await import('node:http');
+const server = http.createServer((req, res) => {
+  const f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const PORT = server.address().port;
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't-'));
+const port = 31000 + Math.floor(Math.random() * 2000);
+const proc = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
+  '--headless=new', '--no-sandbox', '--disable-gpu', '--window-size=1440,900', '--user-data-dir=' + dir, '--remote-debugging-port=' + port, 'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+let buf = '';
+await new Promise((res) => proc.stderr.on('data', (d) => { buf += d; if (buf.includes('DevTools listening')) res(); }));
+const ver = await (await fetch(`http://127.0.0.1:${port}/json/version`)).json();
+const ws = new WebSocket(ver.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0; const pend = new Map();
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id && pend.has(m.id)) { const p = pend.get(m.id); pend.delete(m.id); m.error ? p.rej(new Error(JSON.stringify(m.error))) : p.res(m.result); } };
+const rpc = (method, params = {}, sessionId) => new Promise((res, rej) => { const i = ++id; pend.set(i, { res, rej }); ws.send(JSON.stringify({ id: i, method, params, sessionId })); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const { targetId } = await rpc('Target.createTarget', { url: `http://127.0.0.1:${PORT}/demo/index.html` });
+const { sessionId } = await rpc('Target.attachToTarget', { targetId, flatten: true });
+await rpc('Runtime.enable', {}, sessionId);
+const ev = async (expr) => {
+  const r = await rpc('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true }, sessionId);
+  if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails));
+  return r.result.value;
+};
+await sleep(2500);
+const snap = () => ev(`JSON.stringify({errs: (window.__errs||[]).length, mode: bg.player && bg.player._mode, dw: bg.player && bg.player.canvas.width, dh: bg.player && bg.player.canvas.height, manifest: bg.player && bg.player.manifest && {w: bg.player.manifest.w, fps: bg.player.manifest.fps, n: bg.player.manifest.n}, drawn: bg.player && bg.player.stats.drawn, missed: bg.player && bg.player.stats.missed, hud: {size: s_size(), meta: s_meta(), fps: s_fps(), dec: s_dec()}})`);
+await ev(`window.s_size=()=>document.getElementById('s-size').textContent; window.s_meta=()=>document.getElementById('s-meta').textContent; window.s_fps=()=>document.getElementById('s-fps').textContent; window.s_dec=()=>document.getElementById('s-dec').textContent; window.__errs=[]; addEventListener('error',e=>__errs.push(String(e.message))); addEventListener('unhandledrejection',e=>__errs.push(String(e.reason)))`);
+console.log('initial   ', await snap());
+
+await ev(`document.getElementById('b-pause').click()`); await sleep(900);
+const p1 = JSON.parse(await snap()); await sleep(700); const p2 = JSON.parse(await snap());
+console.log('paused    ', { drawn1: p1.drawn, drawn2: p2.drawn, frozen: p1.drawn === p2.drawn, mode: p2.mode });
+await ev(`document.getElementById('b-pause').click()`); await sleep(800);
+const r1 = JSON.parse(await snap()); await sleep(900); const r2 = JSON.parse(await snap());
+console.log('resumed   ', { drawnDelta: r2.drawn - r1.drawn, ok: r2.drawn > r1.drawn });
+
+await ev(`document.getElementById('b-backing').click()`); await sleep(1800);
+console.log('to source ', await snap());
+await ev(`document.getElementById('b-backing').click()`); await sleep(1800);
+console.log('to vp     ', await snap());
+
+// corrupt-frame tolerance: inject bad frame into a copy of the bgz and load standalone BgLoop
+const badUrl = `/research/assets/p960_15_q72/pack.bgz`;
+const badRes = await ev(`(async () => {
+  const buf = await (await fetch('${badUrl}')).arrayBuffer();
+  const u8 = new Uint8Array(buf.slice(0));
+  // zero out the first 600 bytes of frame 0 payload (find payload start from manifest length)
+  const dv = new DataView(u8.buffer); const ml = dv.getUint32(4, true); const n = dv.getUint32(8 + ml + 4 * 0, true); // offsets[0] relative; payload base:
+  const base = 8 + ml + 4 * 80; // n=194 for this asset -> 4*194 bytes of offsets; adjust below
+  const realN = JSON.parse(new TextDecoder().decode(u8.subarray(8, 8 + ml))).n; const b0 = 8 + ml + 4 * realN;
+  for (let i = 0; i < 200; i++) u8[b0 + i] = 0;
+  // frame 3 corrupt as well
+  const o3 = dv.getUint32(8 + ml + 4 * 3, true); for (let i = 0; i < 10; i++) u8[b0 + o3 + i] = 0;
+  const c = document.createElement('canvas'); c.width = 320; c.height = 180; c.style.cssText = 'position:fixed;left:0;top:0;z-index:99';
+  document.body.appendChild(c);
+  const { BgLoop } = await import('/bgpack/bg-loop.js');
+  const events = [];
+  const loop = new BgLoop({ src: u8.buffer, canvas: c, onEvent: (e) => events.push(e.type) });
+  const m = await loop.ready; await loop.start();
+  await new Promise(r => setTimeout(r, 1200));
+  const st = await loop.getStats(); loop.destroy();
+  return JSON.stringify({ ok: !!m, drawn: st.drawn, missed: st.missed, resets: st.resets, events: [...new Set(events)] });
+})()`);
+console.log('bad frames', badRes);
+
+console.log('final errs', await ev(`JSON.stringify(window.__errs||[])`));
+await rpc('Browser.close').catch(() => {}); proc.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); server.close(); process.exit(0);

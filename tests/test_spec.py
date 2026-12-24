@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""BGZLoop 规范与转换链路单元测试（仅依赖标准库 + ffmpeg/cwebp）。"""
+import io, json, os, shutil, struct, subprocess, sys, tempfile, zipfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "bgpack"))
+from unpack import unpack  # noqa: E402
+
+PACK = os.path.join(ROOT, "bgpack", "pack.py")
+SRC = os.path.join(ROOT, "assets", "demo2", "demo2.mp4")
+ASSET = os.path.join(ROOT, "assets", "bg.bgz")
+DEMO2 = os.path.join(ROOT, "assets", "demo2", "demo2.bgz")
+
+passed = 0
+failed = 0
+
+
+def check(name, fn):
+    global passed, failed
+    try:
+        fn()
+        print(f"  PASS  {name}")
+        passed += 1
+    except Exception as e:
+        print(f"  FAIL  {name}: {e}")
+        failed += 1
+
+
+def assert_webp(b):
+    assert len(b) >= 16, "frame too short"
+    assert b[:4] == b"RIFF" and b[8:12] == b"WEBP", "bad WebP magic"
+    assert struct.unpack_from("<I", b, 4)[0] + 8 == len(b), "RIFF size mismatch"
+
+
+def test_parse_assets():
+    for path in (ASSET, DEMO2):
+        man, frames = unpack(path)
+        assert man["v"] == 1 and man["codec"] == "webp" and man["loop"] is True
+        assert man["n"] == len(frames) and man["n"] > 0
+        assert man["w"] > 0 and man["h"] > 0 and man["fps"] > 0
+        assert os.path.getsize(path) == man["_bytes"]
+        for b in frames:
+            assert_webp(b)
+        assert abs(man["dur"] - man["n"] / man["fps"]) < 0.01
+
+
+def test_offsets_monotonic():
+    for path in (ASSET, DEMO2):
+        buf = open(path, "rb").read()
+        assert buf[:4] == b"BGZ1"
+        ml = struct.unpack_from("<I", buf, 4)[0]
+        man = json.loads(buf[8:8 + ml])
+        n = man["n"]
+        base = 8 + ml + 4 * n
+        offs = struct.unpack_from(f"<{n}I", buf, 8 + ml)
+        assert offs[0] == 0, "first offset must be 0"
+        assert all(offs[i] < offs[i + 1] for i in range(n - 1)), "offsets must be strictly increasing"
+        assert offs[-1] < len(buf) - base, "last offset out of payload"
+        assert base + offs[-1] < len(buf), "payload truncated"
+
+
+def test_bad_magic_and_truncation():
+    tmp = tempfile.mktemp(suffix=".bgz")
+    try:
+        open(tmp, "wb").write(b"GZIPxxxx")
+        try:
+            unpack(tmp)
+            raise AssertionError("should reject non-BGZ1")
+        except SystemExit as e:
+            assert "不是 BGZ1" in str(e)
+        good = open(ASSET, "rb").read()
+        open(tmp, "wb").write(good[:100])
+        try:
+            unpack(tmp)
+            raise AssertionError("should reject truncated header/offset table")
+        except (struct.error, SystemExit):
+            pass
+        open(tmp, "wb").write(good[:-1000])  # 头/偏移表完整，仅负载尾部被截断
+        man, frames = unpack(tmp)
+        assert len(frames) == man["n"]
+        assert any(not f.startswith(b"RIFF") or struct.unpack_from("<I", f, 4)[0] + 8 != len(f) for f in frames)
+    finally:
+        os.remove(tmp)
+
+
+def test_pack_roundtrip_and_poster():
+    tmp = tempfile.mkdtemp(prefix="bgzspec-")
+    try:
+        out = os.path.join(tmp, "sample.bgz")
+        r = subprocess.run([sys.executable, PACK, SRC, "-o", out, "--height", "180", "--fps", "5",
+                            "--duration", "2", "--quality", "70"], capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-600:]
+        info = json.loads(r.stdout)
+        assert info["w"] == 320 and info["h"] == 180 and info["fps"] == 5.0 and info["frames"] == 10
+        assert info["bytes"] == os.path.getsize(out)
+        poster = os.path.join(tmp, "sample.poster.webp")
+        assert os.path.exists(poster) and os.path.getsize(poster) == info["poster_bytes"]
+        man, frames = unpack(out)
+        assert_webp(open(poster, "rb").read())
+        assert frames[0] == open(poster, "rb").read(), "poster must equal frame 0"
+        assert len(frames) == 10
+        for b in frames:
+            assert_webp(b)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_determinism():
+    tmp = tempfile.mkdtemp(prefix="bgzdet-")
+    try:
+        a, b = os.path.join(tmp, "a.bgz"), os.path.join(tmp, "b.bgz")
+        for out in (a, b):
+            r = subprocess.run([sys.executable, PACK, SRC, "-o", out, "--height", "180", "--fps", "5",
+                                "--duration", "1", "--quality", "70", "--no-poster"], capture_output=True)
+            assert r.returncode == 0
+        assert open(a, "rb").read() == open(b, "rb").read(), "pack.py must be deterministic"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_zip_compatibility():
+    zp = os.path.join(ROOT, "research", "assets", "p960_10_q70", "pack.zip")
+    if not os.path.exists(zp):
+        print("  SKIP  pack.zip not present")
+        return
+    man, frames = unpack(zp)
+    assert man["n"] == len(frames) == 129
+    for b in frames:
+        assert_webp(b)
+
+
+def test_color_matrix_option():
+    tmp = tempfile.mkdtemp(prefix="bgzcm-")
+    try:
+        out = os.path.join(tmp, "cm.bgz")
+        r = subprocess.run([sys.executable, PACK, SRC, "-o", out, "--height", "180", "--fps", "5",
+                            "--duration", "1", "--quality", "70", "--color-matrix", "bt709", "--no-poster"],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-600:]
+        man, frames = unpack(out)
+        assert len(frames) == 5
+        for b in frames:
+            assert_webp(b)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    print("BGZLoop spec tests")
+    for fn in (test_parse_assets, test_offsets_monotonic, test_bad_magic_and_truncation,
+               test_pack_roundtrip_and_poster, test_determinism, test_zip_compatibility, test_color_matrix_option):
+        check(fn.__name__, fn)
+    print(f"result: {passed} passed, {failed} failed")
+    sys.exit(1 if failed else 0)

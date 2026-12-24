@@ -1,0 +1,26 @@
+# 依赖
+node_modules/
+examples/*/node_modules/
+
+# 构建产物与打包缓存
+dist/
+*.tgz
+*.log
+npm-debug.log*
+
+# 系统 / 编辑器
+.DS_Store
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# 测试 / 临时输出
+out/
+tests/out/
+
+# 可由 python3 research/gen_assets.py <profile> 重建的大体积调研素材（约 319 MB）
+research/assets/
