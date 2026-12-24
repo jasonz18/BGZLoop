@@ -9,11 +9,13 @@
 bgpack/
 ├── pack.py        # 转换器：mp4 → bg.bgz (+ bg.poster.webp)
 ├── unpack.py      # 解包器：bg.bgz → 独立 WebP 帧 / 缩略图拼图
-├── bg-loop.js     # 前端展示组件：<bg-loop> 自定义元素 + BgLoop 类
+├── bg-loop.js     # 兼容入口：由 scripts/build.mjs 从 src/core/bg-loop.ts 编译生成，勿手改
 ├── view.html      # 独立查看器：双击打开，拖入 .bgz 直接循环播放（无需服务器）
 ├── build_view.py  # 由 bg-loop.js 重新生成 view.html
 └── README.md      # 本说明
 ```
+
+前端运行时的 TypeScript 源码在 `src/core/bg-loop.ts`（严格模式），`npm run build` 会同步生成 `bgpack/bg-loop.js` 与 `dist/` 下的 npm 包产物及类型声明。
 
 实测（Chrome 150 headless、`--disable-gpu` 软件合成、1920×1080 视口，10s 窗口 × 3 轮交错中位数；1.0 = 占满 1 核，空页底噪约 0.17 核）：
 

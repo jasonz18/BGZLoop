@@ -1,7 +1,39 @@
-import { createElement, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { BgLoop } from '../bgpack/bg-loop.js';
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from 'react';
+import { BgLoop, type BgLoopEvent, type BgLoopStats, type BgzManifest } from '../core/bg-loop.js';
 
 const NS = 'bgzloop';
+
+export interface BgLoopViewProps {
+  src: string;
+  paused?: boolean;
+  speed?: number;
+  ahead?: number;
+  backing?: 'viewport' | 'source';
+  worker?: boolean;
+  maxFps?: number;
+  dprCap?: number;
+  smooth?: boolean;
+  fit?: 'cover' | 'fill';
+  poster?: string;
+  background?: string;
+  className?: string;
+  style?: CSSProperties;
+  onReady?: (manifest: BgzManifest) => void;
+  onError?: (err: unknown) => void;
+  onDecodeError?: (detail: { idx: number; message?: string; err?: unknown }) => void;
+  onWorkerFallback?: (detail: unknown) => void;
+}
+
+export interface BgLoopViewHandle {
+  readonly player: BgLoop | null;
+  readonly isReady: boolean;
+  pause(): void;
+  resume(): void;
+  setSpeed(v: number): void;
+  resize(): void;
+  getStats(): Promise<BgLoopStats | null>;
+  resetStats(): void;
+}
 
 /**
  * React 组件封装：<BgLoopView src="/bg.bgz" />
@@ -9,7 +41,7 @@ const NS = 'bgzloop';
  * 每次重建（src / backing / worker / ahead / dprCap / maxFps / smooth 变化）都会换新 canvas，
  * 因为执行过 transferControlToOffscreen 的 canvas 无法二次 transfer 或 getContext。
  */
-export const BgLoopView = forwardRef(function BgLoopView(props, ref) {
+export const BgLoopView = forwardRef<BgLoopViewHandle, BgLoopViewProps>(function BgLoopView(props, ref) {
   const {
     src,
     paused = false,
@@ -31,11 +63,11 @@ export const BgLoopView = forwardRef(function BgLoopView(props, ref) {
     onWorkerFallback,
   } = props;
 
-  const hostRef = useRef(null);
-  const canvasRef = useRef(null);
-  const playerRef = useRef(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playerRef = useRef<BgLoop | null>(null);
   const readyRef = useRef(false);
-  const cbRef = useRef({});
+  const cbRef = useRef({ onReady, onError, onDecodeError, onWorkerFallback });
   const [ready, setReady] = useState(false);
   cbRef.current = { onReady, onError, onDecodeError, onWorkerFallback };
 
@@ -44,7 +76,7 @@ export const BgLoopView = forwardRef(function BgLoopView(props, ref) {
     get isReady() { return readyRef.current; },
     pause: () => playerRef.current?.pause(),
     resume: () => playerRef.current?.resume(),
-    setSpeed: (v) => playerRef.current?.setSpeed(v),
+    setSpeed: (v: number) => playerRef.current?.setSpeed(v),
     resize: () => playerRef.current?.resize(),
     getStats: () => (playerRef.current ? playerRef.current.getStats() : Promise.resolve(null)),
     resetStats: () => playerRef.current?.resetStats(),
@@ -76,7 +108,7 @@ export const BgLoopView = forwardRef(function BgLoopView(props, ref) {
       maxFps,
       dprCap,
       smooth,
-      onEvent(ev) {
+      onEvent(ev: BgLoopEvent) {
         if (cancelled) return;
         if (ev.type === 'error') cbRef.current.onError?.(ev.detail);
         else if (ev.type === 'decode-error') cbRef.current.onDecodeError?.(ev.detail);
@@ -85,18 +117,18 @@ export const BgLoopView = forwardRef(function BgLoopView(props, ref) {
     });
     playerRef.current = p;
 
-    p.ready.then((manifest) => {
+    p.ready.then((manifest: BgzManifest) => {
       if (cancelled || playerRef.current !== p) return;
       readyRef.current = true;
       setReady(true);
       cv.style.opacity = '1';
       cbRef.current.onReady?.(manifest);
       return p.start();
-    }).catch((err) => {
+    }).catch((err: unknown) => {
       if (!cancelled) cbRef.current.onError?.(err);
     });
 
-    let ro = null;
+    let ro: ResizeObserver | null = null;
     if (backing === 'viewport' && typeof ResizeObserver !== 'undefined') {
       ro = new ResizeObserver(() => p.resize());
       ro.observe(host);
@@ -127,23 +159,27 @@ export const BgLoopView = forwardRef(function BgLoopView(props, ref) {
     if (canvasRef.current) canvasRef.current.style.objectFit = fit === 'fill' ? 'fill' : 'cover';
   }, [fit]);
 
-  return createElement('div', {
-    ref: hostRef,
-    className: className ? `${NS}-root ${className}` : `${NS}-root`,
-    style: {
-      position: 'absolute', inset: '0', overflow: 'hidden', contain: 'strict',
-      background, ...style,
-    },
-  }, poster && !ready
-    ? createElement('img', {
-        src: poster,
-        alt: '',
-        style: {
-          position: 'absolute', inset: '0', width: '100%', height: '100%',
-          display: 'block', objectFit: fit === 'fill' ? 'fill' : 'cover',
-        },
-      })
-    : null);
+  return (
+    <div
+      ref={hostRef}
+      className={className ? `${NS}-root ${className}` : `${NS}-root`}
+      style={{
+        position: 'absolute', inset: '0', overflow: 'hidden', contain: 'strict',
+        background, ...style,
+      }}
+    >
+      {poster && !ready ? (
+        <img
+          src={poster}
+          alt=""
+          style={{
+            position: 'absolute', inset: '0', width: '100%', height: '100%',
+            display: 'block', objectFit: fit === 'fill' ? 'fill' : 'cover',
+          }}
+        />
+      ) : null}
+    </div>
+  );
 });
 
 export default BgLoopView;

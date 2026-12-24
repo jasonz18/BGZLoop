@@ -23,8 +23,11 @@ __pycache__/
 out/
 tests/out/
 
-# Vue 示例自动复制的静态帧包（源自 assets/）
-examples/vue3/public/bgz/
+# Vue / React 示例自动复制的静态帧包（源自 assets/）
+examples/*/public/bgz/
+
+# 转换器测试用源视频（12 MB，非成品素材）
+/assets/bg.mp4
 
 # 可由 python3 research/gen_assets.py <profile> 重建的大体积调研素材（约 319 MB）
 research/assets/

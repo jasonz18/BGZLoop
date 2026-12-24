@@ -132,9 +132,9 @@ npm publish         # 发布到 npm（prepublishOnly 自动执行 build + test�
 | --- | --- | --- |
 | ① 转换方式 | `bgpack/pack.py` | ffmpeg 解帧 → cwebp 编码独立 WebP → BGZ1 容器；支持尺寸/fps/q/片段/色彩矩阵、确定性输出、首尾循环接缝诊断、poster 导出 |
 | ② 文件规范 | `docs/BGZ1-SPEC.md` | BGZ1 协议：magic、小端头、manifest、u32 偏移表、独立 WebP 帧、播放/循环语义、校验清单、STORE zip 兼容变体 |
-| ③ 前端组件 | `bgpack/bg-loop.js` | `<bg-loop>` 自定义元素 + `BgLoop` 类；Worker+OffscreenCanvas 默认，主线程回退；环形预解码缓冲、墙钟取帧、丢帧不阻塞、坏帧容错 |
+| ③ 前端组件 | `src/core/bg-loop.ts` | TypeScript 严格模式实现：`<bg-loop>` 自定义元素 + `BgLoop` 类；Worker+OffscreenCanvas 默认，主线程回退；环形预解码缓冲、墙钟取帧、丢帧不阻塞、坏帧容错。`bgpack/bg-loop.js` 由构建脚本自动生成，供页面与测试零构建引用 |
 | ④ 本地可视化 | `bgpack/view.html`、`bgpack/unpack.py`、`demo/index.html` | 独立拖放播放器（`file://` 直接打开）、解包与缩略图拼图、页面背景实播演示与实时 HUD |
-| ④' npm 包与框架示例 | `src/`、`types/`、`scripts/build.mjs`、`examples/vue3/`、`examples/react/` | ESM/CJS 双格式打包、Vue 3 / React 组件 `BgLoopView` 与类型声明、安装插件、以三方包方式接入的 Vite 示例 |
+| ④' npm 包与框架示例 | `src/`、`tsconfig.json`、`scripts/build.mjs`、`examples/vue3/`、`examples/react/` | 全 TypeScript 源码（ESM/CJS 双格式 + `tsc` 生成声明）、Vue 3 / React 组件 `BgLoopView`、安装插件、以三方包方式接入的 Vite 示例 |
 | ⑤ 测试用例 | `tests/run_all.sh`、`tests/test_spec.py`、`tests/test_view.mjs`、`tests/test_demo.mjs` | 协议/转换单测（7 项）+ 查看器 E2E + 组件 E2E（Worker、暂停恢复、切换后备、坏帧容错） |
 | ⑥ 对比测试 | `research/bench/`、`report/index.html`、`docs/BENCHMARK.md` | 21 个候选格式的 headless 基准台、CDP CPU/主线程/抖动采样、3 轮交错中位数、自动生成的对比报告 |
 | 设计文档 | `docs/DESIGN.md`、`docs/FAQ.md` | 架构取舍（viewport vs source、Worker vs 主线程）、调参与常见问题 |
@@ -144,13 +144,17 @@ npm publish         # 发布到 npm（prepublishOnly 自动执行 build + test�
 
 ```
 BGZLoop/
-├── README.md / package.json / LICENSE / .gitignore
-├── src/                # npm 包入口：index.js / plugin.js / vue.js
-├── types/              # TypeScript 声明：index.d.ts / vue.d.ts
-├── scripts/            # 构建脚本：build.mjs
+├── README.md / package.json / tsconfig.json / LICENSE / .gitignore
+├── src/                # 全 TypeScript 源码（strict）
+│   ├── core/bg-loop.ts # 运行时核心：BgLoop 类 + <bg-loop> 自定义元素 + parseBgz
+│   ├── index.ts        # 主入口
+│   ├── plugin.ts       # Vue 安装插件 + isBgLoopTag
+│   ├── vue/BgLoopView.ts    # Vue 3 组件
+│   └── react/BgLoopView.tsx # React 组件
+├── scripts/            # 构建脚本：build.mjs（esbuild + tsc 声明 + 兼容入口）
 ├── examples/vue3/      # Vue 3 + Vite 示例（以三方包方式安装 bgzloop）
 ├── examples/react/     # React + Vite 示例（以三方包方式安装 bgzloop）
-├── bgpack/             # 核心包：pack.py / unpack.py / bg-loop.js / build_view.py / view.html
+├── bgpack/             # 核心包：pack.py / unpack.py / bg-loop.js(生成) / build_view.py / view.html
 ├── assets/             # 成品素材
 │   ├── bg.bgz, bg.poster.webp          # 推荐成品：粒子光球
 │   ├── demo2/                          # 第二份素材：原片、BGZ、海报
@@ -173,7 +177,8 @@ BGZLoop/
 ## 常用命令
 
 ```bash
-npm run build            # 打包 dist/（ESM + CJS + Vue 入口 + .d.ts）
+npm run typecheck        # TypeScript 严格类型检查
+npm run build            # 打包 dist/（ESM + CJS + Vue/React 入口 + tsc 生成的 .d.ts）并刷新 bgpack/bg-loop.js
 npm pack                 # 生成可发布的 .tgz 包并预览内容
 npm test                 # 一键跑全部测试（或 bash tests/run_all.sh）
 npm run test:spec        # 仅规范与转换器单测

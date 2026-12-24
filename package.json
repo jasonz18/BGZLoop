@@ -1,31 +1,31 @@
 {
   "name": "bgzloop",
   "version": "1.1.0",
-  "description": "CPU-friendly looping background animation: BGZ1 WebP frame packs, <bg-loop> web component and Vue 3 component",
+  "description": "CPU-friendly looping background animation: BGZ1 WebP frame packs, <bg-loop> web component, Vue 3 and React components (TypeScript)",
   "type": "module",
   "main": "./dist/bgzloop.cjs",
   "module": "./dist/bgzloop.js",
-  "types": "./dist/index.d.ts",
+  "types": "./dist/types/index.d.ts",
   "unpkg": "./dist/bgzloop.js",
   "jsdelivr": "./dist/bgzloop.js",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
+      "types": "./dist/types/index.d.ts",
       "import": "./dist/bgzloop.js",
       "require": "./dist/bgzloop.cjs"
     },
     "./core": {
-      "types": "./dist/index.d.ts",
+      "types": "./dist/types/core/bg-loop.d.ts",
       "import": "./dist/bgzloop.js",
       "require": "./dist/bgzloop.cjs"
     },
     "./vue": {
-      "types": "./dist/vue.d.ts",
+      "types": "./dist/types/vue/BgLoopView.d.ts",
       "import": "./dist/vue.mjs",
       "require": "./dist/vue.cjs"
     },
     "./react": {
-      "types": "./dist/react.d.ts",
+      "types": "./dist/types/react/BgLoopView.d.ts",
       "import": "./dist/react.mjs",
       "require": "./dist/react.cjs"
     },
@@ -54,6 +54,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
     "prepublishOnly": "npm run build && npm test",
     "convert": "python3 bgpack/pack.py",
@@ -83,8 +84,8 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "vue": ">=3.3.0",
-    "react": ">=18.0.0"
+    "react": ">=18.0.0",
+    "vue": ">=3.3.0"
   },
   "peerDependenciesMeta": {
     "vue": {
@@ -95,7 +96,9 @@
     }
   },
   "devDependencies": {
-    "esbuild": "^0.25.0"
-  },
-  "dependencies": {}
+    "@types/react": "^19.3.4",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.9.3",
+    "vue": "^3.5.48"
+  }
 }
