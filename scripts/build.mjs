@@ -39,11 +39,20 @@ const jobs = [
     ...common, entryPoints: ['src/vue.js'], format: 'cjs', outfile: 'dist/vue.cjs',
     external: ['vue'], plugins: [coreExternal('./bgzloop.cjs')],
   },
+  {
+    ...common, entryPoints: ['src/react.js'], format: 'esm', outfile: 'dist/react.mjs',
+    external: ['react'], plugins: [coreExternal('./bgzloop.js')],
+  },
+  {
+    ...common, entryPoints: ['src/react.js'], format: 'cjs', outfile: 'dist/react.cjs',
+    external: ['react'], plugins: [coreExternal('./bgzloop.cjs')],
+  },
 ];
 
 for (const job of jobs) await build(job);
 await copyFile(path.join(root, 'types/index.d.ts'), path.join(dist, 'index.d.ts'));
 await copyFile(path.join(root, 'types/vue.d.ts'), path.join(dist, 'vue.d.ts'));
+await copyFile(path.join(root, 'types/react.d.ts'), path.join(dist, 'react.d.ts'));
 
 const files = (await readdir(dist)).sort();
 console.log('dist/ 构建完成：');

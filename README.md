@@ -84,6 +84,38 @@ export default defineConfig({
 
 完整可运行示例见 `examples/vue3/`（以 `file:../..` 依赖三方包形式接入，含素材切换、暂停/倍速、backing/worker 切换与实时统计）。
 
+### React 用法
+
+```bash
+npm install bgzloop react react-dom
+```
+
+`bgzloop/react` 导出 React 组件 `BgLoopView`（`react` 为可选 peerDependency，>=18）：
+
+```jsx
+import { useRef } from 'react';
+import { BgLoopView } from 'bgzloop/react';
+
+function Background() {
+  const loop = useRef(null);
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100vh', overflow: 'hidden' }}>
+      <BgLoopView
+        ref={loop}
+        src="/bgz/bg.bgz"
+        poster="/bgz/bg.poster.webp"
+        paused={false}
+        speed={1}
+        onReady={(manifest) => console.log('就绪', manifest)}
+        onError={(err) => console.error(err)}
+      />
+    </div>
+  );
+}
+```
+
+props 与 Vue 版一致，回调使用 `onReady` / `onError` / `onDecodeError` / `onWorkerFallback`；ref 暴露 `pause()` / `resume()` / `setSpeed(v)` / `resize()` / `getStats()` / `resetStats()` / `player` / `isReady`。原生 `<bg-loop>` 标签可先 `import { defineBgLoopTag } from 'bgzloop'; defineBgLoopTag();` 后在 JSX 中直接使用，监听 `bgloop:ready` / `bgloop:error` 建议用 ref + `addEventListener`。完整示例见 `examples/react/`。
+
 ## 打包与发布
 
 ```bash
@@ -92,7 +124,7 @@ npm pack            # 生成 bgzloop-1.1.0.tgz，发布前预览包内容
 npm publish         # 发布到 npm（prepublishOnly 自动执行 build + test）
 ```
 
-`package.json` 的 `exports` 映射：`bgzloop` / `bgzloop/core` → `dist/bgzloop.{js,cjs}`，`bgzloop/vue` → `dist/vue.{mjs,cjs}`，`bgzloop/pack.py`、`bgzloop/unpack.py`、`bgzloop/view.html`、`bgzloop/spec` 指向对应源资源。
+`package.json` 的 `exports` 映射：`bgzloop` / `bgzloop/core` → `dist/bgzloop.{js,cjs}`，`bgzloop/vue` → `dist/vue.{mjs,cjs}`，`bgzloop/react` → `dist/react.{mjs,cjs}`，`bgzloop/pack.py`、`bgzloop/unpack.py`、`bgzloop/view.html`、`bgzloop/spec`、`bgzloop/assets/*` 指向对应源资源。
 
 ## 项目内容
 
@@ -102,7 +134,7 @@ npm publish         # 发布到 npm（prepublishOnly 自动执行 build + test�
 | ② 文件规范 | `docs/BGZ1-SPEC.md` | BGZ1 协议：magic、小端头、manifest、u32 偏移表、独立 WebP 帧、播放/循环语义、校验清单、STORE zip 兼容变体 |
 | ③ 前端组件 | `bgpack/bg-loop.js` | `<bg-loop>` 自定义元素 + `BgLoop` 类；Worker+OffscreenCanvas 默认，主线程回退；环形预解码缓冲、墙钟取帧、丢帧不阻塞、坏帧容错 |
 | ④ 本地可视化 | `bgpack/view.html`、`bgpack/unpack.py`、`demo/index.html` | 独立拖放播放器（`file://` 直接打开）、解包与缩略图拼图、页面背景实播演示与实时 HUD |
-| ④' npm 包与 Vue 3 示例 | `src/`、`types/`、`scripts/build.mjs`、`examples/vue3/` | ESM/CJS 双格式打包、Vue 3 组件 `BgLoopView` 与安装插件、类型声明、以三方包方式接入的 Vite 示例 |
+| ④' npm 包与框架示例 | `src/`、`types/`、`scripts/build.mjs`、`examples/vue3/`、`examples/react/` | ESM/CJS 双格式打包、Vue 3 / React 组件 `BgLoopView` 与类型声明、安装插件、以三方包方式接入的 Vite 示例 |
 | ⑤ 测试用例 | `tests/run_all.sh`、`tests/test_spec.py`、`tests/test_view.mjs`、`tests/test_demo.mjs` | 协议/转换单测（7 项）+ 查看器 E2E + 组件 E2E（Worker、暂停恢复、切换后备、坏帧容错） |
 | ⑥ 对比测试 | `research/bench/`、`report/index.html`、`docs/BENCHMARK.md` | 21 个候选格式的 headless 基准台、CDP CPU/主线程/抖动采样、3 轮交错中位数、自动生成的对比报告 |
 | 设计文档 | `docs/DESIGN.md`、`docs/FAQ.md` | 架构取舍（viewport vs source、Worker vs 主线程）、调参与常见问题 |
@@ -117,6 +149,7 @@ BGZLoop/
 ├── types/              # TypeScript 声明：index.d.ts / vue.d.ts
 ├── scripts/            # 构建脚本：build.mjs
 ├── examples/vue3/      # Vue 3 + Vite 示例（以三方包方式安装 bgzloop）
+├── examples/react/     # React + Vite 示例（以三方包方式安装 bgzloop）
 ├── bgpack/             # 核心包：pack.py / unpack.py / bg-loop.js / build_view.py / view.html
 ├── assets/             # 成品素材
 │   ├── bg.bgz, bg.poster.webp          # 推荐成品：粒子光球

@@ -24,6 +24,11 @@
       "import": "./dist/vue.mjs",
       "require": "./dist/vue.cjs"
     },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.mjs",
+      "require": "./dist/react.cjs"
+    },
     "./bgpack/bg-loop.js": "./bgpack/bg-loop.js",
     "./pack.py": "./bgpack/pack.py",
     "./unpack.py": "./bgpack/unpack.py",
@@ -70,6 +75,7 @@
     "low-cpu",
     "vue",
     "vue3",
+    "react",
     "web-component"
   ],
   "license": "MIT",
@@ -77,10 +83,14 @@
     "node": ">=20"
   },
   "peerDependencies": {
-    "vue": ">=3.3.0"
+    "vue": ">=3.3.0",
+    "react": ">=18.0.0"
   },
   "peerDependenciesMeta": {
     "vue": {
+      "optional": true
+    },
+    "react": {
       "optional": true
     }
   },
