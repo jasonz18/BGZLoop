@@ -26,6 +26,74 @@ python3 bgpack/unpack.py bg.bgz -o out/frames --sheet out/contact.png
 
 也可直接看 `demo/index.html`（`python3 -m http.server 8080` → `http://localhost:8080/demo/`）与 `report/index.html`（可行性报告与全量对比数据）。
 
+## 作为 npm 三方包使用
+
+```bash
+npm install bgzloop vue
+```
+
+主入口导出 `<bg-loop>` 自定义元素、`BgLoop` 类、`parseBgz` 与 Vue 插件 `BgzLoop`；`bgzloop/vue` 导出 Vue 3 组件 `BgLoopView`（`vue` 为可选 peerDependency，不使用 Vue 时不会加载）。
+
+```js
+// main.js
+import { createApp } from 'vue';
+import { BgzLoop } from 'bgzloop';
+import App from './App.vue';
+
+createApp(App).use(BgzLoop).mount('#app');
+```
+
+```vue
+<!-- App.vue：容器需有定位与尺寸，组件铺满父容器 -->
+<script setup>
+import { ref } from 'vue';
+import { BgLoopView } from 'bgzloop/vue';
+
+const loop = ref(null);
+</script>
+
+<template>
+  <div style="position:relative;height:100vh">
+    <BgLoopView
+      ref="loop"
+      src="/bgz/bg.bgz"
+      poster="/bgz/bg.poster.webp"
+      :paused="false"
+      :speed="1"
+      @ready="(m) => console.log('manifest', m)"
+      @error="(e) => console.error(e)"
+    />
+  </div>
+</template>
+```
+
+组件 ref 暴露 `pause()` / `resume()` / `setSpeed(v)` / `resize()` / `getStats()` / `resetStats()` / `player` / `isReady`；props 支持 `src`、`paused`、`speed`、`ahead`、`backing`、`worker`、`maxFps`、`dprCap`、`smooth`、`fit`、`poster`、`background`。
+
+若模板里直接使用 `<bg-loop>` 原生标签，需让编译器把它当自定义元素：
+
+```js
+// vite.config.js
+import { defineConfig } from 'vite';
+import vue from '@vitejs/plugin-vue';
+import { isBgLoopTag } from 'bgzloop';
+
+export default defineConfig({
+  plugins: [vue({ template: { compilerOptions: { isCustomElement: isBgLoopTag } } })],
+});
+```
+
+完整可运行示例见 `examples/vue3/`（以 `file:../..` 依赖三方包形式接入，含素材切换、暂停/倍速、backing/worker 切换与实时统计）。
+
+## 打包与发布
+
+```bash
+npm run build       # esbuild 产出 dist/（ESM + CJS + Vue 入口 + .d.ts）
+npm pack            # 生成 bgzloop-1.1.0.tgz，发布前预览包内容
+npm publish         # 发布到 npm（prepublishOnly 自动执行 build + test）
+```
+
+`package.json` 的 `exports` 映射：`bgzloop` / `bgzloop/core` → `dist/bgzloop.{js,cjs}`，`bgzloop/vue` → `dist/vue.{mjs,cjs}`，`bgzloop/pack.py`、`bgzloop/unpack.py`、`bgzloop/view.html`、`bgzloop/spec` 指向对应源资源。
+
 ## 项目内容
 
 | 模块 | 位置 | 说明 |
@@ -34,6 +102,7 @@ python3 bgpack/unpack.py bg.bgz -o out/frames --sheet out/contact.png
 | ② 文件规范 | `docs/BGZ1-SPEC.md` | BGZ1 协议：magic、小端头、manifest、u32 偏移表、独立 WebP 帧、播放/循环语义、校验清单、STORE zip 兼容变体 |
 | ③ 前端组件 | `bgpack/bg-loop.js` | `<bg-loop>` 自定义元素 + `BgLoop` 类；Worker+OffscreenCanvas 默认，主线程回退；环形预解码缓冲、墙钟取帧、丢帧不阻塞、坏帧容错 |
 | ④ 本地可视化 | `bgpack/view.html`、`bgpack/unpack.py`、`demo/index.html` | 独立拖放播放器（`file://` 直接打开）、解包与缩略图拼图、页面背景实播演示与实时 HUD |
+| ④' npm 包与 Vue 3 示例 | `src/`、`types/`、`scripts/build.mjs`、`examples/vue3/` | ESM/CJS 双格式打包、Vue 3 组件 `BgLoopView` 与安装插件、类型声明、以三方包方式接入的 Vite 示例 |
 | ⑤ 测试用例 | `tests/run_all.sh`、`tests/test_spec.py`、`tests/test_view.mjs`、`tests/test_demo.mjs` | 协议/转换单测（7 项）+ 查看器 E2E + 组件 E2E（Worker、暂停恢复、切换后备、坏帧容错） |
 | ⑥ 对比测试 | `research/bench/`、`report/index.html`、`docs/BENCHMARK.md` | 21 个候选格式的 headless 基准台、CDP CPU/主线程/抖动采样、3 轮交错中位数、自动生成的对比报告 |
 | 设计文档 | `docs/DESIGN.md`、`docs/FAQ.md` | 架构取舍（viewport vs source、Worker vs 主线程）、调参与常见问题 |
@@ -43,7 +112,11 @@ python3 bgpack/unpack.py bg.bgz -o out/frames --sheet out/contact.png
 
 ```
 BGZLoop/
-├── README.md / package.json / LICENSE
+├── README.md / package.json / LICENSE / .gitignore
+├── src/                # npm 包入口：index.js / plugin.js / vue.js
+├── types/              # TypeScript 声明：index.d.ts / vue.d.ts
+├── scripts/            # 构建脚本：build.mjs
+├── examples/vue3/      # Vue 3 + Vite 示例（以三方包方式安装 bgzloop）
 ├── bgpack/             # 核心包：pack.py / unpack.py / bg-loop.js / build_view.py / view.html
 ├── assets/             # 成品素材
 │   ├── bg.bgz, bg.poster.webp          # 推荐成品：粒子光球
@@ -67,6 +140,8 @@ BGZLoop/
 ## 常用命令
 
 ```bash
+npm run build            # 打包 dist/（ESM + CJS + Vue 入口 + .d.ts）
+npm pack                 # 生成可发布的 .tgz 包并预览内容
 npm test                 # 一键跑全部测试（或 bash tests/run_all.sh）
 npm run test:spec        # 仅规范与转换器单测
 npm run test:e2e         # 仅浏览器 E2E

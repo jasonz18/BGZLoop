@@ -1,28 +1,56 @@
 {
   "name": "bgzloop",
-  "version": "1.0.0",
-  "description": "CPU-friendly looping background animation: BGZ1 WebP frame packs + <bg-loop> web component",
+  "version": "1.1.0",
+  "description": "CPU-friendly looping background animation: BGZ1 WebP frame packs, <bg-loop> web component and Vue 3 component",
   "type": "module",
-  "main": "bgpack/bg-loop.js",
+  "main": "./dist/bgzloop.cjs",
+  "module": "./dist/bgzloop.js",
+  "types": "./dist/index.d.ts",
+  "unpkg": "./dist/bgzloop.js",
+  "jsdelivr": "./dist/bgzloop.js",
   "exports": {
-    ".": "./bgpack/bg-loop.js",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/bgzloop.js",
+      "require": "./dist/bgzloop.cjs"
+    },
+    "./core": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/bgzloop.js",
+      "require": "./dist/bgzloop.cjs"
+    },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.mjs",
+      "require": "./dist/vue.cjs"
+    },
+    "./bgpack/bg-loop.js": "./bgpack/bg-loop.js",
     "./pack.py": "./bgpack/pack.py",
     "./unpack.py": "./bgpack/unpack.py",
     "./view.html": "./bgpack/view.html",
-    "./spec": "./docs/BGZ1-SPEC.md"
+    "./spec": "./docs/BGZ1-SPEC.md",
+    "./assets/*": "./assets/*",
+    "./package.json": "./package.json"
   },
   "files": [
+    "dist/",
     "bgpack/",
     "docs/",
-    "assets/",
-    "demo/",
-    "report/",
-    "tests/",
-    "research/bench/",
+    "assets/bg.bgz",
+    "assets/bg.poster.webp",
+    "assets/demo2/demo2.bgz",
+    "assets/demo2/demo2.poster.webp",
     "README.md",
     "LICENSE"
   ],
+  "sideEffects": [
+    "./dist/bgzloop.js",
+    "./dist/bgzloop.cjs"
+  ],
   "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm run build && npm test",
     "convert": "python3 bgpack/pack.py",
     "unpack": "python3 bgpack/unpack.py",
     "view": "python3 -m http.server 8080",
@@ -39,11 +67,25 @@
     "frame-pack",
     "offscreen-canvas",
     "headless-chrome",
-    "low-cpu"
+    "low-cpu",
+    "vue",
+    "vue3",
+    "web-component"
   ],
   "license": "MIT",
   "engines": {
     "node": ">=20"
+  },
+  "peerDependencies": {
+    "vue": ">=3.3.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
   },
   "dependencies": {}
 }

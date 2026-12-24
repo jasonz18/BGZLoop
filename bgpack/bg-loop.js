@@ -619,7 +619,9 @@ export class BgLoop {
  * <bg-loop src="xxx.bgz"> 自定义元素：铺满宿主，作为页面/区块背景。
  * 属性：src, ahead, speed, paused, backing(="viewport"|"source"), maxfps, dprcap, fit(="cover"|"fill"), smooth(="off"), worker(="off")
  */
-export class BgLoopElement extends HTMLElement {
+// Node / SSR 构建配置里导入本包时没有 HTMLElement，退化为普通基类以保证 import 安全
+const HTMLElementBase = typeof HTMLElement !== 'undefined' ? HTMLElement : class {};
+export class BgLoopElement extends HTMLElementBase {
   static get observedAttributes() { return ['src', 'paused', 'speed']; }
   constructor() {
     super();
