@@ -6,7 +6,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const VIEW = path.join(ROOT, 'bgpack/view.html');
-const BGZ = process.argv[2] ? path.resolve(process.argv[2]) : path.join(ROOT, 'assets/bg.bgz');
+const BGZ = process.argv[2] ? path.resolve(process.argv[2]) : path.join(ROOT, 'assets/webp/bg.bgz');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v-'));
 const port = 33000 + Math.floor(Math.random() * 2000);
 const proc = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', [
@@ -51,7 +51,14 @@ const a = await ev(`document.getElementById('chip-stat').textContent`); await sl
 console.log('pause         ', { frozen: a === b, drawn: a });
 await ev(`document.getElementById('b-pause').click()`); await sleep(700);
 console.log('resume        ', { status: await ev(`document.getElementById('chip-stat').textContent`) });
+// legacy alias: view-video.html is now only a tiny redirect shell -> merged view.html
+const { targetId: aliasId } = await rpc('Target.createTarget', { url: 'file://' + path.join(ROOT, 'bgpack/view-video.html') });
+await sleep(900);
+const { sessionId: aliasSid } = await rpc('Target.attachToTarget', { targetId: aliasId, flatten: true });
+const alias = JSON.parse((await rpc('Runtime.evaluate', { expression: `JSON.stringify({href: location.href.split('/').pop(), hasViewer: !!document.getElementById('file') && !!document.getElementById('cv')})`, returnByValue: true }, aliasSid)).result.value);
+const aliasOk = alias.href === 'view.html' && alias.hasViewer;
+console.log('alias redirect', { ...alias, ok: aliasOk });
 console.log('exceptions    ', excs.length ? excs : 'none');
 const shot = await rpc('Page.captureScreenshot', { format: 'png' }, sessionId);
 fs.writeFileSync('/tmp/view_shot2.png', Buffer.from(shot.data, 'base64'));
-await rpc('Browser.close').catch(() => {}); proc.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); process.exit(0);
+await rpc('Browser.close').catch(() => {}); proc.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); process.exit(aliasOk && excs.length === 0 ? 0 : 1);

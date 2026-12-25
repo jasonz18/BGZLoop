@@ -1,7 +1,7 @@
 {
   "name": "bgzloop",
-  "version": "1.1.0",
-  "description": "CPU-friendly looping background animation: BGZ1 WebP frame packs, <bg-loop> web component, Vue 3 and React components (TypeScript)",
+  "version": "2.0.0",
+  "description": "CPU-friendly looping background animation: .bgz frame packs (webp codec: WebP frames; h264 codec: H.264/WebCodecs), <bg-loop>/<bg-video> web components, Vue 3 and React components (TypeScript)",
   "type": "module",
   "main": "./dist/bgzloop.cjs",
   "module": "./dist/bgzloop.js",
@@ -30,10 +30,14 @@
       "require": "./dist/react.cjs"
     },
     "./bgpack/bg-loop.js": "./bgpack/bg-loop.js",
+    "./bgpack/bg-video.js": "./bgpack/bg-video.js",
     "./pack.py": "./bgpack/pack.py",
     "./unpack.py": "./bgpack/unpack.py",
+    "./pack_h264.py": "./bgpack/pack_h264.py",
     "./view.html": "./bgpack/view.html",
-    "./spec": "./docs/BGZ1-SPEC.md",
+    "./spec-webp": "./docs/SPEC-webp.md",
+    "./spec-h264": "./docs/SPEC-h264.md",
+    "./spec": "./docs/SPEC-webp.md",
     "./assets/*": "./assets/*",
     "./package.json": "./package.json"
   },
@@ -41,10 +45,8 @@
     "dist/",
     "bgpack/",
     "docs/",
-    "assets/bg.bgz",
-    "assets/bg.poster.webp",
-    "assets/demo2/demo2.bgz",
-    "assets/demo2/demo2.poster.webp",
+    "assets/webp/",
+    "assets/h264/",
     "README.md",
     "LICENSE"
   ],
@@ -63,9 +65,11 @@
     "build:viewer": "python3 bgpack/build_view.py",
     "test": "bash tests/run_all.sh",
     "test:spec": "python3 tests/test_spec.py",
-    "test:e2e": "node tests/test_view.mjs && node tests/test_demo.mjs",
+    "test:e2e": "node tests/test_view.mjs && node tests/test_demo.mjs && node tests/test_bgvideo.mjs",
     "bench": "node research/bench/bench.mjs",
-    "report": "python3 report/build_report.py"
+    "report": "python3 report/build_report.py",
+    "build:cli": "bash tools/bgzpack/scripts/build-release.sh",
+    "test:go": "bash tools/bgzpack/scripts/test.sh"
   },
   "keywords": [
     "background-animation",

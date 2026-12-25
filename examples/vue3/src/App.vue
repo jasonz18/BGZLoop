@@ -76,7 +76,7 @@ function resetStats() {
     <main>
       <div class="pill"><i></i>Vue 3 · npm 三方包接入示例</div>
       <h1>BGZLoop 低 CPU 循环背景
-        <small>以 <code>bgzloop</code> 三方包方式安装，Worker + OffscreenCanvas 播放 BGZ1 帧包</small>
+        <small>以 <code>bgzloop</code> 三方包方式安装，Worker + OffscreenCanvas 播放 webp 帧包（.bgz）</small>
       </h1>
 
       <pre class="snippet">import { createApp } from 'vue'

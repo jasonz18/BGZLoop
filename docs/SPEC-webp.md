@@ -1,8 +1,12 @@
-# BGZ1 文件规范（v1）
+# webp 帧包规范（v1，magic `webp`）
 
-BGZ1 是 BGZLoop 项目定义的**背景动画帧包**格式：把一段视频按帧解码为独立的 WebP 静帧，顺序拼装进一个单文件，附带帧偏移索引与播放清单。
+webp 帧包是 BGZLoop 项目定义的**背景动画帧包**格式（旧称 BGZ1）：把一段视频按帧解码为独立的 WebP 静帧，顺序拼装进一个单文件 `.bgz`，附带帧偏移索引与播放清单。
 
-> 注意：`.bgz` 是本项目自定义容器，**不是 gzip / bgzip / tar.gz**，不能用 gzip 或系统归档工具解压。解包请用 `bgpack/unpack.py`。
+> `.bgz` 是本项目自定义容器，**不是 gzip / bgzip / tar.gz**，不能用 gzip 或系统归档工具解压。解包请用 `bgpack/unpack.py`。
+>
+> **与 h264 帧包的关系**：所有帧包共用扩展名 `.bgz` 与同一套容器骨架，第 0~3 字节 magic 标明负载 codec —— `webp`（本规范，逐帧 WebP）或 `h264`（`docs/SPEC-h264.md`，H.264 Annex-B 访问单元）。运行时先看 magic 再选解析器，不需要读 manifest 就能分流；以后新增 codec 只需新增一个 magic 取值与对应运行时。
+>
+> **兼容性**：v2.0 起写出的 magic 为 `webp`；旧版 magic `BGZ1` 仍被所有读取端（`parseBgz` / `<bg-loop>` / `unpack.py` / 统一查看器）接受，但不再写出。
 
 ## 1. 设计目标
 
@@ -17,7 +21,7 @@ BGZ1 是 BGZLoop 项目定义的**背景动画帧包**格式：把一段视频�
 
 ```
 偏移          长度            字段          说明
-0             4              magic         ASCII "BGZ1" = 0x42 0x47 0x5A 0x31
+0             4              magic         ASCII "webp" = 0x77 0x65 0x62 0x70（旧版 "BGZ1" = 0x42 0x47 0x5A 0x31，只读兼容）
 4             4              manifest_len  u32，manifest 的 UTF-8 字节长度 M
 8             M              manifest      JSON 对象（见 §3）
 8+M           4*n            offsets       u32[n]，第 i 帧相对 payload 起点的偏移
@@ -28,6 +32,7 @@ BGZ1 是 BGZLoop 项目定义的**背景动画帧包**格式：把一段视频�
 - 第 `i` 帧字节区间：`[base + offsets[i], base + end)`，其中 `base = 8 + M + 4*n`，`end = (i+1 < n) ? offsets[i+1] : payload_len`。
 - `offsets[0]` 必须为 `0`；`offsets` 严格递增；`offsets[n-1] < payload_len`。
 - 无尾部校验和、无压缩层：每帧 WebP 自身已是压缩数据，额外 deflate 不划算且会破坏零拷贝切片。
+- magic 是 4 个 ASCII 小写字母 `webp`，与 `h264` 帧包（`docs/SPEC-h264.md`）的容器骨架字节布局完全一致，仅 magic（以及 manifest 字段集合、payload 语义）不同。
 
 ## 3. manifest 字段
 
@@ -39,7 +44,7 @@ BGZ1 是 BGZLoop 项目定义的**背景动画帧包**格式：把一段视频�
 
 | 字段 | 类型 | 必需 | 说明 |
 | --- | --- | --- | --- |
-| `v` | integer | 是 | 规范版本，当前为 `1` |
+| `v` | integer | 是 | 本 codec 容器的规范版本，固定 `1`（magic 已标明 codec，`v` 只表示该 codec 容器的布局版本） |
 | `w` | integer | 是 | 单帧宽度（像素，>0） |
 | `h` | integer | 是 | 单帧高度（像素，>0） |
 | `fps` | number | 条件必需 | 恒定帧率（>0）；使用 `durations` 时可省略或仅作参考 |
@@ -62,7 +67,7 @@ BGZ1 是 BGZLoop 项目定义的**背景动画帧包**格式：把一段视频�
 
 ## 5. 播放与循环规则（运行时语义）
 
-1. **时钟**：`t = (now - t0) * speed + offset`（毫秒）；页面隐藏时暂停推进，恢复后按当前 `t` 直接定位，不追帧。
+1. **时钟**：`t = (now - t0) * speed + offset`（毫秒）。页面隐藏（`visibilitychange` → `document.hidden`）时自动停表：暂停 `rAF/定时器`、冻结时间轴，回到前台从原位置接着播（不跳帧、不追帧）；用户手动 `pause()` 与后台停表相互独立。另外若单拍 tick 间隔超过 64ms（环境不派发 `visibilitychange`、系统休眠、主线程长阻塞），该空白不计入时间轴、只按一个名义 tick（16ms）推进，避免跨轮跳帧触发 `resetTo` 风暴。
 2. **帧号**：
    - 恒定帧率：`idx = floor((t mod (n * 1000/fps)) / (1000/fps))`。
    - 变帧率：以 `durations` 前缀和 `starts` 计算 `tt = t mod starts[n]`，二分查找 `starts[idx] <= tt < starts[idx+1]`。
@@ -74,11 +79,11 @@ BGZ1 是 BGZLoop 项目定义的**背景动画帧包**格式：把一段视频�
 
 ## 6. 校验清单
 
-`tests/test_spec.py` 与 `tests/test_demo.mjs` 覆盖以下判据：
+`tests/test_spec.py` 与 `tests/test_demo.mjs` 覆盖以下判据（含旧 magic `BGZ1` 的读取兼容用例）：
 
 | 检查项 | 判据 |
 | --- | --- |
-| magic | 前 4 字节为 `BGZ1` |
+| magic | 前 4 字节为 `webp`（读取端兼容旧版 `BGZ1`） |
 | manifest | 合法 UTF-8 JSON，`v == 1`，必需字段齐全且取值合法 |
 | 偏移表 | 长度 `n`，`offs[0] == 0`，严格递增，落在 payload 内 |
 | 帧完整性 | 每帧 RIFF/WEBP 头合法且 RIFF 长度等于帧长 |
@@ -99,18 +104,19 @@ f0001.webp
 ...
 ```
 
-`bgpack/unpack.py` 同时支持 BGZ1 与 STORE zip；它把旧版 `frames/width/height` 归一化为 `n/w/h`。zip 体积仅比 BGZ 多约 2 KB，优点是可用系统归档工具直接打开；BGZ 的优点是单文件、偏移表零拷贝切片、一次 `fetch` 完成。
+`bgpack/unpack.py` 同时支持 webp 帧包（含旧 magic `BGZ1`）与 STORE zip；它把旧版 `frames/width/height` 归一化为 `n/w/h`。zip 体积仅比 BGZ 多约 2 KB，优点是可用系统归档工具直接打开；BGZ 的优点是单文件、偏移表零拷贝切片、一次 `fetch` 完成。
 
 ## 8. 资源预算与示例
 
 - 运行时内存（解码位图）：`(ahead + 2) × w × h × 4` 字节。960×540 / ahead=6 ≈ 16.6 MB；640×360 ≈ 7.4 MB。
 - 网络/磁盘体积：约 `n × 每帧 WebP 大小`，与画面复杂度相关。同素材示例：
-  - `assets/bg.bgz`：960×540 / 10fps / 129 帧 / 5.08 MB（复杂粒子光球）
-  - `assets/demo2/demo2.bgz`：960×540 / 10fps / 200 帧 / 0.86 MB（平滑渐变波纹）
+  - `assets/webp/bg.bgz`：960×540 / 10fps / 129 帧 / 5.08 MB（复杂粒子光球）
+  - `assets/webp/demo2.bgz`：960×540 / 10fps / 200 帧 / 0.86 MB（平滑渐变波纹）
 - 推荐帧率取整除 30 的值（15 或 10），以匹配 30fps 输出捕获节奏。
 
 ## 9. 版本历史
 
 | 版本 | 变更 |
 | --- | --- |
+| 2.0 | magic 由 `BGZ1` 改为语义化的 `webp`（旧 magic 只读兼容）；扩展名统一 `.bgz`；成品移入 `assets/webp/`，poster 统一 `<stem>.poster.webp` |
 | 1.0 | 初始规范：BGZ1 单文件容器、manifest、u32 偏移表、独立 WebP 静帧、可选 `durations` 变帧率 |

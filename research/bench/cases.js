@@ -1,12 +1,14 @@
 // Benchmark cases for the background-animation study.
 // Each case sets up a full-viewport (1920x1080) background and resolves ready when it is playing.
 import { BgLoop } from '/bgpack/bg-loop.js';
+import { BgVideo } from '/bgpack/bg-video.js';
 
 const A = '/research/assets';
 const stage = document.getElementById('stage');
 const params = new URLSearchParams(location.search);
 const caseId = params.get('case') || 'blank';
 const dataPostfix = params.get('d') || '';
+const seamEnabled = params.get('seam') === '1';
 
 const pm = new Promise((r) => { window.__markStart = r; });
 
@@ -16,6 +18,54 @@ let measuring = false;
   if (measuring) rafTimes.push(t);
   requestAnimationFrame(monitor);
 })(performance.now());
+
+// Draw-seam monitor (enabled for wc* BGZ2 cases): polls player.getStats() and records when `drawn` advances.
+// Gap sampling error is bounded by the poll interval (~8ms + worker round-trip), enough to flag >1 frame stalls (>=100ms @15fps).
+const monitor = { on: false, timer: 0, samples: [] };
+function startDrawMonitor() {
+  const p = window.__player;
+  if (!p || typeof p.getStats !== 'function') return;
+  monitor.on = true;
+  monitor.samples = [];
+  const t0 = performance.now();
+  const tick = async () => {
+    if (!monitor.on) return;
+    let s = null;
+    try { s = await p.getStats(); } catch (e) { s = null; }
+    if (!monitor.on) return;
+    monitor.samples.push([+(performance.now() - t0).toFixed(1), s ? s.drawn : -1, s ? s.missed : 0, s ? s.resets : 0]);
+    monitor.timer = setTimeout(tick, 8);
+  };
+  tick();
+}
+function stopDrawMonitor() {
+  monitor.on = false;
+  if (monitor.timer) { clearTimeout(monitor.timer); monitor.timer = 0; }
+}
+function seamSummary(samples, fps, n) {
+  const fm = 1000 / fps;
+  const marks = [];
+  let last = samples.length ? samples[0][1] : 0;
+  for (let i = 1; i < samples.length; i++) {
+    if (samples[i][1] > last) { marks.push([samples[i][0], samples[i][1]]); last = samples[i][1]; }
+  }
+  const gaps = [];
+  for (let i = 1; i < marks.length; i++) gaps.push(+(marks[i][0] - marks[i - 1][0]).toFixed(1));
+  const sorted = [...gaps].sort((a, b) => a - b);
+  const q = (p) => (sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] : 0);
+  const seamGaps = [];
+  for (let i = 1; i < marks.length; i++) {
+    if (n && marks[i][1] % n === 0) seamGaps.push(+(marks[i][0] - marks[i - 1][0]).toFixed(1));
+  }
+  return {
+    frameMs: +fm.toFixed(1), samples: samples.length, draws: marks.length,
+    drawGapP50: +q(0.5).toFixed(1), drawGapP95: +q(0.95).toFixed(1),
+    drawGapMax: sorted.length ? sorted[sorted.length - 1] : 0,
+    stallOver1f: gaps.filter((g) => g > 1.5 * fm).length,
+    stallOver2f: gaps.filter((g) => g > 2.5 * fm).length,
+    wraps: seamGaps.length, seamGaps, seamMaxGap: seamGaps.length ? Math.max(...seamGaps) : null,
+  };
+}
 
 function readyWhen(pred, timeout = 20000) {
   return new Promise((res, rej) => {
@@ -80,6 +130,11 @@ const cases = {
   pack_640_15: () => addPack('p640_15_q70', {}),
   pack_640_12: () => addPack('p640_12_q70', {}),
   pack_640_10: () => addPack('p640_10_q70', {}),
+
+  // BGZ2 (H.264 Annex-B + WebCodecs VideoDecoder in Worker + OffscreenCanvas, backing=viewport, ahead=6)
+  wcw_960_15: () => addBgz2('wcw_960_15', {}),       // GOP gop15 crf23, 960x540 15fps (default profile)
+  wcw_960_10: () => addBgz2('wcw_960_10', {}),       // GOP gop15 crf23, 960x540 10fps
+  wcai_960_15: () => addBgz2('wcai_960_15', {}),     // All-Intra crf23, 960x540 15fps
 
   sprite_480_12: async () => {
     const info = await loadInfo('p480_12_q70');
@@ -214,6 +269,36 @@ async function addPack(name, opts) {
   return undefined;
 }
 
+async function addBgz2(name, opts) {
+  const cv = document.createElement('canvas');
+  stage.appendChild(cv);
+  const events = [];
+  const player = new BgVideo({
+    src: `${A}/h264/${name}.bgz`,
+    canvas: cv,
+    ...opts,
+    onEvent: (e) => {
+      if (e.type === 'decode-error') {
+        events.push(e.detail);
+        st.decodeErrors = events.length;
+        st.error = 'decode-error: ' + (e.detail && e.detail.message);
+      } else if (e.type === 'error') {
+        const msg = String((e.detail && e.detail.message) || e.detail);
+        events.push(msg);
+        st.error = msg;
+      }
+    },
+  });
+  try {
+    await player.ready;
+  } catch (e) {
+    throw new Error('BgVideo ready failed: ' + ((e && e.message) || e));
+  }
+  window.__player = player;
+  await player.start();
+  return undefined;
+}
+
 const api = {
   async ready() {
     if (caseId === 'pack_custom') return;
@@ -226,8 +311,10 @@ const api = {
     measuring = true;
     if (window.__player) window.__player.resetStats();
     st.drawn = 0;
+    if (seamEnabled && caseId.startsWith('wc')) startDrawMonitor();
   },
   async end() {
+    stopDrawMonitor();
     const pstats = window.__player ? await window.__player.getStats() : null;
     measuring = false;
     const d = [];
@@ -238,6 +325,8 @@ const api = {
     let long25 = 0, long50 = 0, long100 = 0, frozen = 0;
     for (const x of d) { if (x > 25) long25++; if (x > 50) { long50++; frozen += x; } if (x > 100) long100++; }
     const pl = window.__player;
+    const drawSeam = seamEnabled && caseId.startsWith('wc') && pl && pl.manifest
+      ? seamSummary(monitor.samples, pl.manifest.fps, pl.manifest.n) : null;
     return {
       case: caseId,
       rafCount: d.length,
@@ -250,6 +339,8 @@ const api = {
       decodeMsAvg: pstats && pstats.decodeCount ? +(pstats.decodeMs / pstats.decodeCount).toFixed(2) : null,
       decodeCount: pstats ? pstats.decodeCount : 0,
       mode: pl ? pl._mode : undefined,
+      decodeErrors: pstats && pstats.error ? pstats.error : 0,
+      drawSeam,
       error: st.error,
     };
   },

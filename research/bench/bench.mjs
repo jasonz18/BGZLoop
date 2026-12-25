@@ -22,6 +22,7 @@ const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 
 const MEASURE_S = parseFloat(opt('sec', '10'));
 const SETTLE_S = parseFloat(opt('settle', '2.5'));
 const filter = opt('cases', '') ? opt('cases', '').split(',') : null;
+const SEAM = args.includes('--seam'); // enable draw-seam sampling (polls getStats; adds overhead -> only for long seam runs)
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.webp': 'image/webp', '.png': 'image/png', '.apng': 'image/apng', '.mp4': 'video/mp4', '.h264': 'application/octet-stream', '.bgz': 'application/octet-stream', '.zip': 'application/zip' };
 
@@ -126,7 +127,7 @@ async function runCase(id) {
   try {
     const b = await connect(wsUrl);
     ws = b.ws; pending = b.pending;
-    const { targetId } = await rpc(b.ws, b.pending, 'Target.createTarget', { url: `http://127.0.0.1:${PORT}/research/bench/index.html?case=${id}` });
+    const { targetId } = await rpc(b.ws, b.pending, 'Target.createTarget', { url: `http://127.0.0.1:${PORT}/research/bench/index.html?case=${id}${SEAM ? '&seam=1' : ''}` });
     const { sessionId } = await rpc(b.ws, b.pending, 'Target.attachToTarget', { targetId, flatten: true });
     const B = { ws, pending };
     await rpc(ws, pending, 'Runtime.enable', {}, sessionId);
@@ -196,7 +197,8 @@ async function runCase(id) {
 // ---------------- main ----------------
 const ALL = ['blank', 'static', 'video_orig', 'video_noaudio', 'video_960_15', 'apng_960_15', 'animwebp_960_15', 'animwebp_640_15',
   'sprite_480_12', 'webcodecs_960_15', 'pack_1280_15', 'pack_960_15', 'pack_960_15_w_src', 'pack_960_15_main_vp', 'pack_960_15_main_src',
-  'pack_960_15_ahead10', 'pack_960_12', 'pack_960_10', 'pack_960_30', 'pack_640_15', 'pack_640_10'];
+  'pack_960_15_ahead10', 'pack_960_12', 'pack_960_10', 'pack_960_30', 'pack_640_15', 'pack_640_10',
+  'wcw_960_15', 'wcw_960_10', 'wcai_960_15'];
 const REPS = parseInt(opt('rep', '1'));
 const list = (filter || ALL).flatMap((c) => Array.from({ length: REPS }, () => c));
 const existing = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : { meta: {}, results: [] };

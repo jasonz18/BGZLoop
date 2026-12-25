@@ -1,17 +1,22 @@
 # bgpack —— BGZLoop 核心包
 
-> 项目总览见根目录 `README.md`；BGZ1 完整协议见 `docs/BGZ1-SPEC.md`；设计取舍见 `docs/DESIGN.md`；常见问题见 `docs/FAQ.md`。
+> 项目总览见根目录 `README.md`；webp 帧包协议见 `docs/SPEC-webp.md`；h264 帧包协议见 `docs/SPEC-h264.md`；设计取舍见 `docs/DESIGN.md`；常见问题见 `docs/FAQ.md`。
 
-把一段背景视频（mp4/webm/gif）转成 **无音轨、逐帧 WebP 的 BGZ 单文件容器**，页面里用 `<bg-loop>` 组件循环播放。
+把一段背景视频（mp4/webm/gif）转成 **无音轨、逐帧 WebP 的 webp 帧包**（单文件 `.bgz`，magic `webp`），页面里用 `<bg-loop>` 组件循环播放。
+同一套 `.bgz` 容器还有 h264 帧包（magic `h264`，`pack_h264.py` + `<bg-video>`，见 `docs/SPEC-h264.md`）；统一查看器 `view.html` 会按 magic 自动分流。
 不经过 `<video>`、不依赖任何视频编解码器、没有音频时钟；解码与放大都在 Worker + OffscreenCanvas 里完成，主线程只收统计消息。
 
 ```
 bgpack/
-├── pack.py        # 转换器：mp4 → bg.bgz (+ bg.poster.webp)
-├── unpack.py      # 解包器：bg.bgz → 独立 WebP 帧 / 缩略图拼图
+├── pack.py        # 转换器：mp4 → webp 帧包 bg.bgz (+ bg.poster.webp)
+├── pack_h264.py   # 转换器：mp4 → h264 帧包 bg.bgz (+ bg.poster.webp)
+├── unpack.py      # 解包器（仅 webp 帧包）：bg.bgz → 独立 WebP 帧 / 缩略图拼图
 ├── bg-loop.js     # 兼容入口：由 scripts/build.mjs 从 src/core/bg-loop.ts 编译生成，勿手改
-├── view.html      # 独立查看器：双击打开，拖入 .bgz 直接循环播放（无需服务器）
-├── build_view.py  # 由 bg-loop.js 重新生成 view.html
+├── bg-video.js    # 兼容入口：由 scripts/build.mjs 从 src/core/bg-video.ts 编译生成，勿手改
+├── view.html      # 统一查看器：双击打开，拖入任意 .bgz 按 magic 自动分流（无需服务器）
+├── view-video.html # 旧链接兼容壳（约 0.7KB，自动跳转到 view.html；不再重复打包查看器）
+├── probe.html     # 终端能力自检（WebCodecs / H.264 / Worker）
+├── build_view.py  # 由 bg-loop.js + bg-video.js 重新生成 view.html / probe.html（并写出 view-video.html 跳转壳）
 └── README.md      # 本说明
 ```
 
@@ -24,20 +29,20 @@ bgpack/
 | 原方案：1080p30 MP4 + AAC（muted） | 12.2 MB | 0.61 核 | 1.4% |
 | H.264 960×540 15fps（去音轨） | 3.4 MB | 0.57 核 | 1.5% |
 | 动画 WebP（`<img>`）640×360 15fps | 4.1 MB | 0.52 核 | 1.3% |
-| **BGZ 960×540 10fps q70（Worker + 视口尺寸，默认推荐）** | **5.1 MB** | **0.39 核** | **1.2%** |
-| BGZ 960×540 15fps q72（画质优先） | 7.9 MB | 0.47 核 | 1.2% |
-| BGZ 640×360 10fps q70（体积优先） | 2.9 MB | 0.40 核 | 1.4% |
-| BGZ 960×540 15fps，主线程绘制 + 视口尺寸 | 7.9 MB | 0.51 核 | 20.3% |
-| BGZ 960×540 15fps，Worker + 素材尺寸（由合成器放大） | 7.9 MB | 0.61 核 | 1.1% |
+| **webp 帧包 960×540 10fps q70（Worker + 视口尺寸，默认推荐）** | **5.1 MB** | **0.39 核** | **1.2%** |
+| webp 帧包 960×540 15fps q72（画质优先） | 7.9 MB | 0.47 核 | 1.2% |
+| webp 帧包 640×360 10fps q70（体积优先） | 2.9 MB | 0.40 核 | 1.4% |
+| webp 帧包 960×540 15fps，主线程绘制 + 视口尺寸 | 7.9 MB | 0.51 核 | 20.3% |
+| webp 帧包 960×540 15fps，Worker + 素材尺寸（由合成器放大） | 7.9 MB | 0.61 核 | 1.1% |
 
 结论：**默认用 `worker`（OffscreenCanvas）+ `backing="viewport"`**；素材尺寸交给合成器逐帧放大反而更贵。
 
 ## 0. 如何查看 `.bgz` 文件
 
-`.bgz` 是本项目自定义的 **BGZ1 单文件容器**（不是 gzip / bgzip，不能用 gzip 或归档工具解压）。三种查看方式：
+`.bgz` 是本项目自定义的 **帧包容器**（不是 gzip / bgzip，不能用 gzip 或归档工具解压）：前 4 字节 magic 为 `webp`（webp 帧包，旧称 BGZ1）或 `h264`（h264 帧包，旧称 BGZ2），读取端也接受旧 magic `BGZ1` / `BGZ2`。三种查看方式：
 
-1. **动起来看**：双击 `bgpack/view.html`（浏览器直接打开即可，不需要起服务器），把 `bg.bgz` 拖进窗口或点「选择 .bgz 文件」，立即循环播放，并显示分辨率、帧率、帧数与播放状态。播放时会自动移除拖放区的暗色遮罩，画面亮度与源视频一致。也可以拖入 `research/assets/*/pack.zip`（标准 zip 包，负载相同）。
-2. **逐帧看**：`python3 bgpack/unpack.py assets/bg.bgz -o out/frames --sheet out/contact.png`，解出 129 张 `f0000.webp … f0128.webp` 和 `manifest.json`，用 macOS 预览、Chrome、PhotoShop 等任意支持 WebP 的软件打开；`--sheet` 会额外生成一张带时间戳的缩略图拼图（需 Pillow）。只取某一帧：`--frame 30`。
+1. **动起来看**：双击 `bgpack/view.html`（浏览器直接打开即可，不需要起服务器），把任意 `.bgz` 拖进窗口或点「选择 .bgz / .mp4 文件」，立即循环播放（按 magic 自动选 `<bg-loop>` 或 `<bg-video>`），并显示分辨率、帧率、帧数与播放状态。播放时会自动移除拖放区的暗色遮罩，画面亮度与源视频一致。
+2. **逐帧看**（仅 webp 帧包）：`python3 bgpack/unpack.py assets/webp/bg.bgz -o out/frames --sheet out/contact.png`，解出 129 张 `f0000.webp … f0128.webp` 和 `manifest.json`，用 macOS 预览、Chrome、PhotoShop 等任意支持 WebP 的软件打开；`--sheet` 会额外生成一张带时间戳的缩略图拼图（需 Pillow）。只取某一帧：`--frame 30`。
 3. **在页面里看**：`demo/index.html` 或任何接入了 `<bg-loop>` 的页面（需通过 http(s) 访问，因为 `fetch` 本地文件受浏览器限制）。
 
 ## 1. 转换
@@ -46,21 +51,21 @@ bgpack/
 
 ```bash
 # 默认推荐：960×540 / 10fps / q70 → 约 5.1 MB（按高度等比，宽度自动取偶）
-python3 bgpack/pack.py background.mp4 -o assets/bg.bgz --height 540 --fps 10 --quality 70
+python3 bgpack/pack.py background.mp4 -o assets/webp/bg.bgz --height 540 --fps 10 --quality 70
 
 # 画质/顺滑优先：960×540 / 15fps / q72 → 约 7.9 MB
-python3 bgpack/pack.py background.mp4 -o assets/bg.bgz --height 540 --fps 15 --quality 72
+python3 bgpack/pack.py background.mp4 -o assets/webp/bg.bgz --height 540 --fps 15 --quality 72
 
 # 体积优先：640×360 / 10fps / q70 → 约 2.9 MB
-python3 bgpack/pack.py background.mp4 -o assets/bg.bgz --height 360 --fps 10 --quality 70
+python3 bgpack/pack.py background.mp4 -o assets/webp/bg.bgz --height 360 --fps 10 --quality 70
 ```
 
 产物：
 
-- `bg.bgz`：BGZ1 容器（见 §4）
+- `bg.bgz`：webp 帧包（magic `webp`，见 §4）
 - `bg.poster.webp`：首帧静图（约 44 KB），用作首屏占位 / 无 JS 兜底 / 静态贴片场景
 
-源视频若没有色彩空间标签（如 `assets/demo2/demo2.mp4`），ffmpeg 默认按 BT.601 解码，而 Chrome 对 1080p `<video>` 通常按 BT.709 解码，两者会有约 2–3/255 的亮度与 R/G 偏移。需要强制指定时加 `--color-matrix bt709`；实测默认 `auto`（BT.601）与 Chrome `<video>` 的平均色差反而更小，一般无需改。
+源视频若没有色彩空间标签（如 `assets/src/demo2.mp4`），ffmpeg 默认按 BT.601 解码，而 Chrome 对 1080p `<video>` 通常按 BT.709 解码，两者会有约 2–3/255 的亮度与 R/G 偏移。需要强制指定时加 `--color-matrix bt709`；实测默认 `auto`（BT.601）与 Chrome `<video>` 的平均色差反而更小，一般无需改。
 
 `--fps` 建议取 **整除 30 的值**：Robot 侧画面是 30fps，15fps 素材每帧停 2 个输出帧、10fps 停 3 个，节奏均匀；12fps 会出现 2/3 帧交替的轻微不均。该素材运动很慢（10fps 下相邻帧平均亮度差 3.1/255），10fps 与 15fps 观感差异很小。
 
@@ -69,7 +74,7 @@ python3 bgpack/pack.py background.mp4 -o assets/bg.bgz --height 360 --fps 10 --q
 ```html
 <div class="page" style="position:relative; background:#04101f">
   <!-- 宿主铺满父容器（position:absolute; inset:0），默认 worker + 视口像素后备尺寸 -->
-  <bg-loop src="assets/bg.bgz"></bg-loop>
+  <bg-loop src="assets/webp/bg.bgz"></bg-loop>
   <main>…前景内容…</main>
 </div>
 
@@ -134,13 +139,13 @@ React / Vue 里直接渲染自定义元素即可（`<bg-loop src="assets/bg.bgz"
 
 CPU 收益主要来自：无音轨无时钟、更少像素（0.5MP vs 2MP）、更低帧率（10 vs 30）、Worker 内一次放大。体积比同画质 H.264 大约 1.5–2.3 倍，是换取“无编解码依赖 + 可调度”的代价。
 
-## 4. BGZ1 容器格式
+## 4. webp 帧包容器格式（magic `webp`）
 
 小端序：
 
 ```
 偏移  长度           内容
-0     4              magic "BGZ1"
+0     4              magic "webp"（4 字节 ASCII；旧版 "BGZ1" 只读兼容）
 4     4              u32 manifest_len
 8     manifest_len   manifest JSON（UTF-8）：
                      {"v":1,"w":960,"h":540,"fps":10,"n":129,"codec":"webp","q":70,"loop":true,"dur":12.9}
@@ -149,6 +154,7 @@ CPU 收益主要来自：无音轨无时钟、更少像素（0.5MP vs 2MP）、�
 ```
 
 - 每帧是独立可解码的 WebP 静帧（关键帧），按需切片后交给 `createImageBitmap`，无需整包解码。
+- 与 h264 帧包（`docs/SPEC-h264.md`）共用这套容器骨架，仅 magic（`h264`）与 manifest / payload 语义不同；解析器按 magic 分流。
 - `manifest.durations`（毫秒数组）为可选字段，用于变帧率；缺省按 `fps` 均匀。
 - 与 `research/assets/*/pack.zip`（STORE 方式，`manifest.json` + `f0000.webp…`）负载完全相同，只是换成了单文件 + 偏移表。
 
@@ -164,7 +170,7 @@ CPU 收益主要来自：无音轨无时钟、更少像素（0.5MP vs 2MP）、�
 # 复跑基准（需本机 Chrome）：用例见 research/bench/bench.mjs
 node research/bench/bench.mjs --cases pack_960_10,pack_960_15,video_orig --rep 3 --out final.json
 
-# 全量一键测试（规范单测 + 查看器 E2E + 组件 E2E + 报告生成）
+# 全量一键测试（webp/h264 规范单测 + 统一查看器 E2E + 组件 E2E + 报告生成）
 bash tests/run_all.sh
 
 # 组件交互冒烟（Worker、暂停/恢复、切换 backing、坏帧容错）

@@ -2,10 +2,19 @@ export {
   BgLoop,
   BgLoopElement,
   parseBgz,
+  sniffBgz,
   BgzLoop,
   defineBgLoopTag,
   isBgLoopTag,
 } from './plugin.js';
+export {
+  BgVideo,
+  BgVideoElement,
+  defineBgVideoTag,
+  parseBgzH264,
+  parseBgz2,
+} from './plugin.js';
+export type { BgzCodec, BgzSniff } from './plugin.js';
 export type {
   BgzManifest,
   BgLoopEvent,
@@ -16,6 +25,14 @@ export type {
   VueAppLike,
   BgzLoopPlugin,
 } from './plugin.js';
+export type {
+  BgVideoEvent,
+  BgVideoEventHandler,
+  BgVideoManifest,
+  BgVideoOptions,
+  BgVideoStats,
+  ResolvedBgVideoOptions,
+} from './plugin.js';
 export { default } from './plugin.js';
 
-export const version = '1.1.0';
+export const version = '2.0.0';

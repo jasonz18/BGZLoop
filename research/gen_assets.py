@@ -6,8 +6,15 @@ Per profile under research/assets/<name>/:
   anim.webp               animated WebP (img2webp -min_size -lossy)
   anim.apng               APNG (only when --apng, ffmpeg plays=0)
   sprite.webp             sprite atlas + sprite.json (only when --sprite)
-  pack.zip / pack.bgz     frame packs (STORE zip / BGZ1 container)
+  pack.zip / pack.bgz     frame packs (STORE zip / webp .bgz container)
   info.json
+
+H.264 bench packs (h264 .bgz, via bgpack/pack_h264.py) live under research/assets/h264/:
+  wcw_960_15.bgz          GOP crf23 / gop15, 960x540 15fps
+  wcw_960_10.bgz          GOP crf23 / gop15, 960x540 10fps
+  wcai_960_15.bgz         All-Intra crf23,   960x540 15fps
+  info.json               per-pack manifest summary
+Run: python3 research/gen_assets.py h264 [name ...]   ("bgz2" is accepted as a legacy alias)
 """
 import json, os, shutil, struct, subprocess, sys, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -106,7 +113,7 @@ def build(name, apng=False, sprite=False, anim=True):
             cur += len(b)
         bp = os.path.join(pdir, "pack.bgz")
         with open(bp, "wb") as fh:
-            fh.write(b"BGZ1")
+            fh.write(b"webp")
             fh.write(struct.pack("<I", len(mj)))
             fh.write(mj)
             fh.write(struct.pack(f"<{len(offs)}I", *offs))
@@ -127,7 +134,43 @@ def build(name, apng=False, sprite=False, anim=True):
     print(f"{name}: {json.dumps({k: v for k, v in info.items() if k != 'name'})} [{time.time()-t0:.0f}s]")
 
 
+H264_DIR = os.path.join(OUT, "h264")
+H264_PROFILES = {
+    "wcw_960_15": {"height": 540, "fps": 15, "crf": 23, "gop": 15, "all_intra": False},
+    "wcw_960_10": {"height": 540, "fps": 10, "crf": 23, "gop": 15, "all_intra": False},
+    "wcai_960_15": {"height": 540, "fps": 15, "crf": 23, "gop": 1, "all_intra": True},
+}
+
+
+def build_h264(names=None):
+    """Encode h264 bench packs with bgpack/pack_h264.py (deterministic flags) and write info.json."""
+    os.makedirs(H264_DIR, exist_ok=True)
+    info_p = os.path.join(H264_DIR, "info.json")
+    infos = json.load(open(info_p)) if os.path.exists(info_p) else {}
+    packer = os.path.join(ROOT, "..", "bgpack", "pack_h264.py")
+    for nm in names or list(H264_PROFILES):
+        p = H264_PROFILES[nm]
+        out = os.path.join(H264_DIR, nm + ".bgz")
+        cmd = [sys.executable, packer, SRC, "-o", out, "--height", str(p["height"]), "--fps", str(p["fps"]),
+               "--crf", str(p["crf"]), "--no-poster"]
+        cmd += ["--all-intra"] if p["all_intra"] else ["--gop", str(p["gop"])]
+        r = run(cmd)
+        pk = json.loads(r.stdout)
+        infos[nm] = {
+            "name": nm, "file": nm + ".bgz", "width": pk["w"], "height": pk["h"], "fps": pk["fps"],
+            "frames": pk["frames"], "bytes": pk["bytes"], "avg_au_bytes": pk["avg_au_bytes"],
+            "codec": pk["codec"], "allIntra": pk["allIntra"], "gop": pk["gop"], "keyframes": pk["keyframes"],
+            "crf": pk["crf"], "dur": round(pk["frames"] / pk["fps"], 3),
+        }
+        json.dump(infos, open(info_p, "w"), indent=2)
+        print(f"{nm}: {json.dumps({k: v for k, v in infos[nm].items() if k != 'name'})}")
+
+
 if __name__ == "__main__":
+    argv = sys.argv[1:]
+    if argv and argv[0] in ("h264", "bgz2"):
+        build_h264(argv[1:])
+        sys.exit(0)
     which = []
     flags = set()
     for a in sys.argv[1:]:

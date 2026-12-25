@@ -1,7 +1,13 @@
 import { BgLoop, BgLoopElement, parseBgz } from './core/bg-loop.js';
+import { BgVideo, BgVideoElement, defineBgVideoTag, parseBgz2, parseBgzH264 } from './core/bg-video.js';
+import { sniffBgz } from './core/bgz-magic.js';
 
-export { BgLoop, BgLoopElement, parseBgz };
+export { BgLoop, BgLoopElement, parseBgz, sniffBgz };
 export type { BgzManifest, BgLoopEvent, BgLoopEventHandler, BgLoopOptions, BgLoopStats, ResolvedBgLoopOptions } from './core/bg-loop.js';
+export type { BgzCodec, BgzSniff } from './core/bgz-magic.js';
+
+export { BgVideo, BgVideoElement, defineBgVideoTag, parseBgzH264, parseBgz2 };
+export type { BgVideoEvent, BgVideoEventHandler, BgVideoManifest, BgVideoOptions, BgVideoStats, ResolvedBgVideoOptions } from './core/bg-video.js';
 
 /** 注册 <bg-loop> 自定义元素（重复调用安全） */
 export function defineBgLoopTag(): void {

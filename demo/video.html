@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bg-video 演示 · h264 帧包（WebCodecs H.264）循环背景</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;overflow:hidden;background:#04101f;color:#eaf6ff;
+    font:14px/1.6 -apple-system,"PingFang SC","Microsoft YaHei",system-ui,sans-serif}
+  #stage{position:fixed;inset:0;overflow:hidden;background:#04101f}
+  bg-video{position:absolute;inset:0;z-index:0}
+  #poster{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1}
+  #veil{position:absolute;inset:0;background:linear-gradient(180deg,rgba(2,10,24,.55),rgba(2,10,24,0) 28%,rgba(2,10,24,0) 62%,rgba(2,10,24,.78));pointer-events:none}
+  .hud{position:absolute;left:22px;bottom:22px;right:22px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;z-index:2}
+  .card{background:rgba(4,20,40,.72);border:1px solid rgba(120,205,255,.25);border-radius:12px;padding:10px 14px;
+    backdrop-filter:blur(8px)}
+  .title{position:absolute;top:22px;left:22px;z-index:2;max-width:560px;background:rgba(4,20,40,.72);
+    border:1px solid rgba(120,205,255,.25);border-radius:14px;padding:14px 18px;backdrop-filter:blur(8px)}
+  .title h1{margin:0 0 4px;font-size:18px;font-weight:600}
+  .title p{margin:0;color:rgba(214,236,255,.72);font-size:13px}
+  .title code{background:rgba(79,216,255,.14);border-radius:5px;padding:1px 5px}
+  .chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+  .chip{background:rgba(79,216,255,.12);border:1px solid rgba(120,205,255,.25);padding:3px 9px;border-radius:999px;
+    font-size:12px;color:#cfeaff}
+  .tools{display:flex;flex-wrap:wrap;gap:8px}
+  button{appearance:none;cursor:pointer;padding:8px 15px;border-radius:999px;border:1px solid rgba(120,205,255,.45);
+    background:rgba(79,216,255,.14);color:#dff6ff;font:inherit;font-size:13px}
+  button:hover{background:rgba(79,216,255,.26)}
+  #stat{font-variant-numeric:tabular-nums}
+  .err{position:absolute;top:22px;right:22px;z-index:3;max-width:520px;display:none;padding:10px 14px;border-radius:10px;
+    background:rgba(120,40,10,.78);border:1px solid rgba(255,150,90,.5);color:#ffdcc4;font-size:13px;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<div id="stage">
+  <img id="poster" src="../assets/h264/bg.poster.webp" alt="">
+  <bg-video id="bg" src="../assets/h264/bg.bgz"></bg-video>
+  <div id="veil"></div>
+  <div class="title">
+    <h1>bg-video 演示 · h264 帧包循环背景</h1>
+    <p>这张页面背景由 <code>&lt;bg-video&gt;</code> 播放 <code>.bgz</code>（magic <code>h264</code>）：H.264 Annex-B 帧包在 Worker 里用 WebCodecs <code>VideoDecoder</code> 解码、按墙钟取帧画到 <code>OffscreenCanvas</code>，不走 <code>&lt;video&gt;</code> 媒体管线，无音轨。</p>
+    <div class="chips" id="chips"></div>
+  </div>
+  <div class="err" id="err"></div>
+  <div class="hud">
+    <div class="card tools">
+      <button id="b-pause">暂停</button>
+      <button id="b-switch">切换素材：demo2</button>
+    </div>
+    <div class="card" id="stat">等待首帧…</div>
+  </div>
+</div>
+<script type="module" src="../bgpack/bg-video.js"></script>
+<script type="module">
+  const $ = (id) => document.getElementById(id);
+  const el = $('bg');
+  const srcs = [
+    { src: '../assets/h264/bg.bgz', poster: '../assets/h264/bg.poster.webp', label: 'h264/bg.bgz（粒子光球）', short: 'bg' },
+    { src: '../assets/h264/demo2.bgz', poster: '../assets/h264/demo2.poster.webp', label: 'h264/demo2.bgz（渐变波纹）', short: 'demo2' },
+    { src: '../assets/h264/bg.1080p.bgz', poster: '../assets/h264/bg.1080p.poster.webp', label: 'h264/bg.1080p.bgz（粒子光球 1080p）', short: 'bg.1080p' },
+  ];
+  let idx = 0, paused = false, timer = 0;
+
+  function showErr(msg) { $('err').textContent = msg; $('err').style.display = 'block'; }
+  function clearErr() { $('err').style.display = 'none'; $('err').textContent = ''; }
+  function sizeOf(src) {
+    return fetch(src, { method: 'HEAD' }).then((r) => Number(r.headers.get('content-length') || 0)).catch(() => 0);
+  }
+  async function onReady(m) {
+    clearErr();
+    const bytes = await sizeOf(el.getAttribute('src'));
+    const mode = el.player ? el.player._mode : '?';
+    $('chips').innerHTML = [
+      `<span class="chip">${srcs[idx].label}</span>`,
+      bytes ? `<span class="chip">${(bytes / 1e6).toFixed(2)} MB</span>` : '',
+      `<span class="chip">${m.w}×${m.h}</span>`,
+      `<span class="chip">${m.fps} fps</span>`,
+      `<span class="chip">${m.n} 帧 · ${(m.dur || m.n / m.fps).toFixed(2)} s</span>`,
+      `<span class="chip">${m.codec}</span>`,
+      `<span class="chip">${m.allIntra ? 'All-Intra' : 'GOP ' + m.gop}</span>`,
+      `<span class="chip">运行：${mode === 'worker' ? 'Worker + OffscreenCanvas' : '主线程'}</span>`,
+    ].join('');
+  }
+  function onFail(e) {
+    const d = e.detail || {};
+    const t = (d && d.message) || d;
+    const code = (d && d.code) || (e.detail && e.detail.code) || '';
+    showErr(`无法播放：${code ? code + ' · ' : ''}${t}\n（若为 no-webcodecs / unsupported-codec，说明当前浏览器缺少 VideoDecoder 或 H.264 软解，请改用 webp 帧包的 <bg-loop> 或 poster）`);
+  }
+  el.addEventListener('bgvideo:ready', (e) => onReady(e.detail));
+  el.addEventListener('bgvideo:error', onFail);
+
+  $('b-pause').addEventListener('click', (e) => {
+    const p = el.player; if (!p) return;
+    paused = !paused;
+    paused ? p.pause() : p.resume();
+    e.currentTarget.textContent = paused ? '继续' : '暂停';
+  });
+  $('b-switch').addEventListener('click', () => {
+    idx = (idx + 1) % srcs.length;
+    $('b-switch').textContent = '切换素材：' + srcs[(idx + 1) % srcs.length].short;
+    $('poster').src = srcs[idx].poster;
+    clearErr();
+    // 改 src 属性即触发 <bg-video> 重建播放器与 canvas
+    el.setAttribute('src', srcs[idx].src);
+    paused = false; $('b-pause').textContent = '暂停';
+  });
+
+  timer = setInterval(async () => {
+    const p = el.player;
+    if (!p || !p.manifest) return;
+    try {
+      const s = await p.getStats();
+      $('stat').textContent = `${s.drawn} 帧 · 丢 ${s.missed} · 重置 ${s.resets} · 解码错误 ${s.error} · ${s.decodeCount} chunks`;
+    } catch (e) { /* player swapped mid-flight */ }
+  }, 400);
+</script>
+</body>
+</html>

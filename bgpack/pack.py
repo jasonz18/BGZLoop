@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
 """
-pack.py — 把一段 mp4/gif/webm 转成 BGZ 背景动画帧包（无音轨、循环、逐帧 WebP）。
+pack.py — 把一段 mp4/gif/webm 转成 webp 帧包（`.bgz`，无音轨、循环、逐帧 WebP）。
 
 用法：
   python3 pack.py input.mp4 -o out/bg.bgz --height 540 --fps 15 --quality 72
   python3 pack.py input.mp4 -o out/bg.bgz --width 960 --height 540 --fps 12 --quality 70 --start 0 --duration 12.9
 
 产物：
-  bg.bgz            BGZ1 容器：manifest + 每帧 WebP（顺序独立，不依赖任何视频编解码器）
+  bg.bgz            webp 帧包：magic "webp" + manifest + 每帧 WebP（顺序独立，不依赖任何视频编解码器）
   bg.poster.webp    首帧静图（占位 / 首屏 / 不支持 JS 时的静态背景）
+
+容器布局（小端）：
+  "webp" | u32 manifest_len | manifest(JSON) | u32[n] offsets | payload(WebP 帧拼接)
+  旧版 magic "BGZ1" 仍可被读取端识别，但不再写出；规范见 docs/SPEC-webp.md。
 
 依赖：ffmpeg、ffprobe、cwebp（libwebp）。
 """
 import argparse, json, os, shutil, struct, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
-MAGIC = b"BGZ1"
+MAGIC = b"webp"
 
 
 def die(msg):
@@ -42,7 +46,7 @@ def probe(src):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Convert a clip into a BGZ background-animation pack")
+    ap = argparse.ArgumentParser(description="Convert a clip into a webp .bgz background-animation pack")
     ap.add_argument("input")
     ap.add_argument("-o", "--output", required=True, help="output .bgz path")
     ap.add_argument("--width", type=int, default=None, help="output width (default: keep aspect from --height)")

@@ -79,5 +79,23 @@ const badRes = await ev(`(async () => {
 })()`);
 console.log('bad frames', badRes);
 
+// legacy magic BGZ1 (webp pack) read-compat: worker path must still decode; sniff must flag legacy
+const legacyRes = await ev(`(async () => {
+  const buf = await (await fetch('/assets/webp/demo2.bgz')).arrayBuffer();
+  const u8 = new Uint8Array(buf.slice(0)); u8.set([0x42,0x47,0x5a,0x31], 0);   // "BGZ1"
+  const { BgLoop, sniffBgz } = await import('/bgpack/bg-loop.js');
+  const sniffNew = sniffBgz(buf), sniffLegacy = sniffBgz(u8.buffer);
+  const c = document.createElement('canvas'); c.width = 320; c.height = 180; c.style.cssText = 'position:fixed;left:0;top:0;z-index:99'; document.body.appendChild(c);
+  const loop = new BgLoop({ src: u8.buffer, canvas: c });
+  const m = await loop.ready; await loop.start(); await new Promise(r => setTimeout(r, 900));
+  const st = await loop.getStats(); loop.destroy(); c.remove();
+  return JSON.stringify({ sniffNew, sniffLegacy, ok: !!m, n: m.n, drawn: st.drawn, mode: loop._mode });
+})()`);
+const lg = JSON.parse(legacyRes);
+console.log('legacy webp ', { sniffNew: lg.sniffNew, sniffLegacy: lg.sniffLegacy, ok: lg.ok && lg.drawn > 1, n: lg.n, drawn: lg.drawn, mode: lg.mode });
+if (!(lg.sniffNew.codec === 'webp' && !lg.sniffNew.legacy && lg.sniffLegacy.codec === 'webp' && lg.sniffLegacy.legacy && lg.ok && lg.drawn > 1)) {
+  console.log('LEGACY WEBP CHECK FAILED'); process.exitCode = 1;
+}
+
 console.log('final errs', await ev(`JSON.stringify(window.__errs||[])`));
 await rpc('Browser.close').catch(() => {}); proc.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true }); server.close(); process.exit(0);

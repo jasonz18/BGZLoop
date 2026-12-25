@@ -7,10 +7,10 @@ const repoAssets = path.resolve(exampleRoot, '../../assets');
 const outDir = path.join(exampleRoot, 'public/bgz');
 
 const files = [
-  ['bg.bgz', 'bg.bgz'],
-  ['bg.poster.webp', 'bg.poster.webp'],
-  ['demo2/demo2.bgz', 'demo2.bgz'],
-  ['demo2/demo2.poster.webp', 'demo2.poster.webp'],
+  ['webp/bg.bgz', 'bg.bgz'],
+  ['webp/bg.poster.webp', 'bg.poster.webp'],
+  ['webp/demo2.bgz', 'demo2.bgz'],
+  ['webp/demo2.poster.webp', 'demo2.poster.webp'],
 ];
 
 await mkdir(outDir, { recursive: true });

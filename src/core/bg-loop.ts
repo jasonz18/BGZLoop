@@ -3,7 +3,8 @@
  *
  * 设计目标：在无头、无 GPU、CPU 被推流编码挤占的页面里，以最低开销循环播放一段背景动画。
  *
- *  - 数据格式：BGZ1 单文件容器（见 bgpack/pack.py），内含 manifest 与每帧独立 WebP 静帧。
+ *  - 数据格式：`webp` 帧包（`.bgz` 单文件容器，见 docs/SPEC-webp.md、bgpack/pack.py），
+ *    magic "webp" + manifest + 每帧独立 WebP 静帧；兼容旧版 magic "BGZ1"。
  *  - 解码：createImageBitmap 在解码线程池完成；预解码 ahead 帧进环形缓冲，滑出窗口立即 close()。
  *  - 调度：墙钟取帧号；同一帧不重绘；解码没跟上就保持上一帧并记 missed，绝不在渲染回调里 await。
  *  - 绘制：优先 OffscreenCanvas + Worker（主线程零贴图开销，默认）；否则退回主线程 canvas 2D。
@@ -11,11 +12,28 @@
  *
  * 用法：
  *   <script type="module" src="bgpack/bg-loop.js"></script>
- *   <bg-loop src="assets/bg.bgz"></bg-loop>
+ *   <bg-loop src="assets/webp/bg.bgz"></bg-loop>
  *
  *   import { BgLoop } from 'bgzloop';
- *   const loop = new BgLoop({ src: 'assets/bg.bgz', canvas });
+ *   const loop = new BgLoop({ src: 'assets/webp/bg.bgz', canvas });
  */
+
+import { sniffBgz, magicText } from './bgz-magic.js';
+export { sniffBgz } from './bgz-magic.js';
+export type { BgzCodec, BgzSniff } from './bgz-magic.js';
+
+/** 单次 tick 间隔超过该值视为「被挂起过」（后台节流 / 系统休眠 / 长阻塞 / 调试断点），这段空白不计入时间轴 */
+const STALL_MS = 64;
+/** 正常一次 tick 的名义推进量（ms） */
+const TICK_NOMINAL = 16;
+
+export interface BgzMotion {
+  block: number;
+  range: number;
+  grid: [number, number];
+  search?: number;
+  stride?: number;
+}
 
 export interface BgzManifest {
   v: number;
@@ -28,6 +46,12 @@ export interface BgzManifest {
   loop: boolean;
   dur: number;
   durations?: number[];
+  mode?: 'webp' | 'mc_delta';
+  quantStep?: number;
+  residualQ?: number;
+  gop?: number;
+  motion?: BgzMotion;
+  frameTypes?: string;
   [key: string]: unknown;
 }
 
@@ -86,11 +110,9 @@ type WorkerMessage =
   | { t: 'resize'; w: number; h: number }
   | { t: 'stats'; reqId: number };
 
-const MAGIC = [0x42, 0x47, 0x5a, 0x31] as const; // "BGZ1"
-
 const zeroStats = (): BgLoopStats => ({ drawn: 0, missed: 0, resets: 0, decodeMs: 0, decodeCount: 0 });
 
-/** 解析 BGZ1 容器头，返回 manifest 与按需切片的帧 Blob 读取器（主线程回退路径使用） */
+/** 解析 webp 帧包容器头（magic "webp"，兼容旧版 "BGZ1"），返回 manifest 与按需切片的帧 Blob 读取器（主线程回退路径使用） */
 export function parseBgz(buffer: ArrayBuffer | ArrayBufferView): {
   manifest: BgzManifest;
   frameBlob: (i: number) => Blob;
@@ -98,8 +120,9 @@ export function parseBgz(buffer: ArrayBuffer | ArrayBufferView): {
   const u8 = buffer instanceof ArrayBuffer
     ? new Uint8Array(buffer)
     : new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-  if (u8.length < 12 || u8[0] !== MAGIC[0] || u8[1] !== MAGIC[1] || u8[2] !== MAGIC[2] || u8[3] !== MAGIC[3]) {
-    throw new Error('bg-loop: not a BGZ1 package');
+  const kind = sniffBgz(u8);
+  if (u8.length < 12 || !kind || kind.codec !== 'webp') {
+    throw new Error('bg-loop: not a webp .bgz pack (magic "' + magicText(u8) + '")');
   }
   const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
   const manLen = dv.getUint32(4, true);
@@ -113,7 +136,8 @@ export function parseBgz(buffer: ArrayBuffer | ArrayBufferView): {
   const frameBlob = (i: number): Blob => {
     const s = offs[i] ?? 0;
     const e = i + 1 < n ? (offs[i + 1] ?? total) : total;
-    return payload.slice(s, e, manifest.codec === 'webp' ? 'image/webp' : 'application/octet-stream');
+    const mime = manifest.mode === 'mc_delta' ? 'application/octet-stream' : 'image/webp';
+    return payload.slice(s, e, manifest.codec === 'webp' && mime === 'image/webp' ? 'image/webp' : mime);
   };
   return { manifest, frameBlob };
 }
@@ -131,7 +155,12 @@ function bgLoopWorker(): void {
     requestAnimationFrame?: (cb: (t: number) => void) => number;
     cancelAnimationFrame?: (id: number) => void;
   };
-  type Manifest = { n: number; w: number; h: number; fps: number; durations?: number[]; [k: string]: unknown };
+  type Manifest = {
+    n: number; w: number; h: number; fps: number; durations?: number[];
+    mode?: string; quantStep?: number; gop?: number;
+    motion?: { block: number; range: number; grid: [number, number] };
+    frameTypes?: string; [k: string]: unknown;
+  };
   type Stats = { drawn: number; missed: number; resets: number; decodeMs: number; decodeCount: number };
   type InitMsg = {
     t: 'init';
@@ -159,6 +188,11 @@ function bgLoopWorker(): void {
   let starts: Float64Array | null = null;
   let drawnIdx = -1;
   let lastDrawTs = -1e9;
+  let lastTickNs = 0;
+  /** 单次 tick 间隔超过该值视为「被挂起过」（后台定时器节流 / 系统休眠 / 长阻塞），这段空白不计入时间轴 */
+  const STALL_MS = 64;
+  /** 正常一次 tick 的名义推进量（ms） */
+  const TICK_NOMINAL = 16;
   let timer = 0;
   let running = false;
   let destroyed = false;
@@ -184,7 +218,10 @@ function bgLoopWorker(): void {
 
   function parse(buffer: ArrayBuffer): Manifest {
     const u8 = new Uint8Array(buffer);
-    if (u8.length < 12 || u8[0] !== 0x42 || u8[1] !== 0x47 || u8[2] !== 0x5a || u8[3] !== 0x31) throw new Error('not a BGZ1 package');
+    // magic "webp"（0x77 0x65 0x62 0x70）或旧版 "BGZ1"（0x42 0x47 0x5a 0x31）
+    const isWebp = u8[0] === 0x77 && u8[1] === 0x65 && u8[2] === 0x62 && u8[3] === 0x70;
+    const isLegacy = u8[0] === 0x42 && u8[1] === 0x47 && u8[2] === 0x5a && u8[3] === 0x31;
+    if (u8.length < 12 || (!isWebp && !isLegacy)) throw new Error('not a webp .bgz pack');
     const dv = new DataView(buffer);
     const ml = dv.getUint32(4, true);
     const m = JSON.parse(new TextDecoder().decode(u8.subarray(8, 8 + ml))) as Manifest;
@@ -202,12 +239,128 @@ function bgLoopWorker(): void {
     const o = offs as Uint32Array;
     const m = man as Manifest;
     const p = payload as Blob;
-    return p.slice(o[i] ?? 0, i + 1 < m.n ? (o[i + 1] ?? total) : total, 'image/webp');
-  };
+    return p.slice(o[i] ?? 0, i + 1 < m.n ? (o[i + 1] ?? total) : total,
+      m.mode === 'mc_delta' ? 'application/octet-stream' : 'image/webp');
+  }
+
+  const makeCanvas = (w: number, h: number): OffscreenCanvas => new OffscreenCanvas(w, h);
+  const keyPixels = new Map<number, Uint8ClampedArray>();
+  let deltaQueue: Promise<unknown> = Promise.resolve();
+  let motionCanvas: OffscreenCanvas | null = null;
+  let motionCtx: OffscreenCanvasRenderingContext2D | null = null;
+  let workCanvas: OffscreenCanvas | null = null;
+  let workCtx: OffscreenCanvasRenderingContext2D | null = null;
+  let outputImage: ImageData | null = null;
+
+  function deltaBuffers(gw: number, gh: number): { motionCtx: OffscreenCanvasRenderingContext2D; workCtx: OffscreenCanvasRenderingContext2D; output: ImageData } {
+    const m = man as Manifest;
+    if (!motionCanvas) {
+      motionCanvas = makeCanvas(gw, gh);
+      motionCtx = motionCanvas.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+    }
+    if (!workCanvas) {
+      workCanvas = makeCanvas(m.w, m.h);
+      workCtx = workCanvas.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+      outputImage = workCtx.createImageData(m.w, m.h);
+    }
+    return { motionCtx: motionCtx as OffscreenCanvasRenderingContext2D,
+             workCtx: workCtx as OffscreenCanvasRenderingContext2D, output: outputImage as ImageData };
+  }
+
+  function keyIndexOf(i: number): number {
+    const m = man as Manifest;
+    const ft = m.frameTypes;
+    if (ft) { for (let k = i; k >= 0; k--) if (ft[k] === 'K') return k; }
+    const gop = m.gop || 8;
+    return Math.floor(i / gop) * gop;
+  }
+
+  async function getKeyPixels(keyIdx: number): Promise<Uint8ClampedArray> {
+    const cached = keyPixels.get(keyIdx);
+    if (cached) return cached;
+    const bmp = await createImageBitmap(frameBlob(keyIdx));
+    const m = man as Manifest;
+    const c = makeCanvas(m.w, m.h);
+    const cctx = c.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D;
+    cctx.drawImage(bmp, 0, 0, m.w, m.h);
+    bmp.close();
+    const data = cctx.getImageData(0, 0, m.w, m.h).data;
+    if (keyPixels.size >= 2) keyPixels.delete(keyPixels.keys().next().value as number);
+    keyPixels.set(keyIdx, data);
+    return data;
+  }
+
+  async function decodeDelta(blob: Blob, idx: number): Promise<ImageBitmap> {
+    const m = man as Manifest;
+    const step = m.quantStep || 2;
+    const block = m.motion?.block || 32;
+    const range = m.motion?.range || 12;
+    const [gw, gh] = m.motion?.grid || [Math.ceil(m.w / block), Math.ceil(m.h / block)];
+    const buf = await blob.arrayBuffer();
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x445a4742) { // "BGZD" little-endian
+      return createImageBitmap(new Blob([buf], { type: 'image/webp' }));
+    }
+    const motionLen = dv.getUint32(4, true);
+    const motionBlob = new Blob([buf.slice(8, 8 + motionLen)], { type: 'image/webp' });
+    const residualBlob = new Blob([buf.slice(8 + motionLen)], { type: 'image/webp' });
+    const base = await getKeyPixels(keyIndexOf(idx));
+    const [motionBmp, residualBmp] = await Promise.all([
+      createImageBitmap(motionBlob), createImageBitmap(residualBlob),
+    ]);
+    const buffers = deltaBuffers(gw, gh);
+    buffers.motionCtx.drawImage(motionBmp, 0, 0, gw, gh);
+    const mv = buffers.motionCtx.getImageData(0, 0, gw, gh).data;
+    motionBmp.close();
+
+    buffers.workCtx.drawImage(residualBmp, 0, 0, m.w, m.h);
+    residualBmp.close();
+    const res = buffers.workCtx.getImageData(0, 0, m.w, m.h).data;
+    const out = buffers.output.data;
+    const rowStride = m.w * 4;
+    out.fill(0);
+    for (let by = 0; by < gh; by++) {
+      const y0 = by * block;
+      for (let bx = 0; bx < gw; bx++) {
+        const x0 = bx * block;
+        const vi = (by * gw + bx) * 4;
+        const sx = x0 + mv[vi] - range;
+        const sy = y0 + mv[vi + 1] - range;
+        const cw = Math.min(block, m.w - x0, m.w - sx);
+        const ch = Math.min(block, m.h - y0, m.h - sy);
+        if (sx < 0 || sy < 0 || cw <= 0 || ch <= 0) continue;
+        for (let r = 0; r < ch; r++) {
+          const src = (sy + r) * rowStride + sx * 4;
+          const dst = (y0 + r) * rowStride + x0 * 4;
+          out.set(base.subarray(src, src + cw * 4), dst);
+        }
+      }
+    }
+    // Uint8ClampedArray assignment performs the required 0..255 clamp.
+    for (let p = 0; p < out.length; p += 4) {
+      out[p] += (res[p] - 128) * step;
+      out[p + 1] += (res[p + 1] - 128) * step;
+      out[p + 2] += (res[p + 2] - 128) * step;
+      out[p + 3] = 255;
+    }
+    buffers.workCtx.putImageData(buffers.output, 0, 0);
+    return createImageBitmap(workCanvas as OffscreenCanvas);
+  }
 
   async function decode(i: number): Promise<ImageBitmap> {
     const t = performance.now();
-    const bmp = await createImageBitmap(frameBlob(i));
+    const m = man as Manifest;
+    const blob = frameBlob(i);
+    let bmp: ImageBitmap;
+    if (m.mode === 'mc_delta' && m.frameTypes?.[i] === 'D') {
+      // Heavy residual reconstruction must not fan out across every ahead frame.
+      // Serialize it; the decoded ImageBitmap is independent of the reused canvas.
+      const job = deltaQueue.then(() => decodeDelta(blob, i));
+      deltaQueue = job.catch(() => undefined);
+      bmp = await job;
+    } else {
+      bmp = await createImageBitmap(blob);
+    }
     stats.decodeMs += performance.now() - t;
     stats.decodeCount++;
     return bmp;
@@ -294,6 +447,12 @@ function bgLoopWorker(): void {
     if (!running) return;
     timer = schedule(tick);
     if (paused) return;
+    if (lastTickNs > 0 && now - lastTickNs > STALL_MS && pausedAt == null) {
+      // 定时器长时间没跑到：把这整段空白从时间轴里扣掉，只前进一个名义 tick。
+      // 否则后台节流 / 休眠恢复后目标帧会跨轮跳远，触发 cache 失配 → 每拍一次 resetTo 的解码风暴。
+      offset -= (now - lastTickNs - TICK_NOMINAL) * speed;
+    }
+    lastTickNs = now;
     const m = man as Manifest;
     const idx = indexAt(timeAt(now));
     if (idx === drawnIdx) return;
@@ -370,20 +529,27 @@ function bgLoopWorker(): void {
       if (!running) {
         running = true;
         if (pausedAt != null) pausedAt = timeAt(performance.now());
-        timer = schedule(tick);
+        lastTickNs = 0;
+        if (!paused && !timer) timer = schedule(tick);
       }
       startStatsPump();
     } else if (m.t === 'pause') {
-      if (pausedAt == null) pausedAt = timeAt(performance.now());
+      // 锚定到最后一拍的时刻（而不是消息处理时刻）：后台时 worker 可能被挂起，pause 消息会晚到
+      if (pausedAt == null) pausedAt = lastTickNs > 0 ? timeAt(lastTickNs) : timeAt(performance.now());
       paused = true;
+      if (timer) { cancel(timer); timer = 0; }
+      lastTickNs = 0;
     } else if (m.t === 'resume') {
       if (pausedAt != null) { offset = pausedAt; t0 = performance.now(); pausedAt = null; }
       paused = false;
+      lastTickNs = 0;
+      if (running && !timer && !destroyed) timer = schedule(tick);
     } else if (m.t === 'speed') {
       // 保持当前时间轴连续
       const cur = timeAt(performance.now());
       offset = cur - (performance.now() - t0) * m.v;
       speed = m.v;
+      lastTickNs = 0;
     } else if (m.t === 'resize') {
       if (backing === 'viewport' && man && canvas && ctx) {
         canvas.width = Math.max(1, Math.round(m.w));
@@ -434,15 +600,27 @@ export class BgLoop {
   _pending = new Set<number>();
   _bad = new Set<number>();
   _frameBlob: ((i: number) => Blob) | null = null;
+  _keyPixels = new Map<number, Uint8ClampedArray>();
+  _deltaQueue: Promise<unknown> = Promise.resolve();
+  _motionCanvas: HTMLCanvasElement | null = null;
+  _motionCtx: CanvasRenderingContext2D | null = null;
+  _workCanvas: HTMLCanvasElement | null = null;
+  _workCtx: CanvasRenderingContext2D | null = null;
+  _outputImage: ImageData | null = null;
   _frameMs = 1000 / 15;
   _starts: Float64Array | null = null;
   _drawnIdx = -1;
   _lastDrawTs = -1e9;
+  _lastTickNs = 0;
   _raf = 0;
   _running = false;
   _t0 = 0;
   _offset = 0;
   _pausedAt: number | null = null;
+  /** 页面当前是否处于后台（visibilitychange 驱动的自动暂停；与用户 pause() 相互独立） */
+  _visPaused = false;
+  _started = false;
+  _onVis: () => void = () => {};
 
   constructor(o: BgLoopOptions) {
     this.opts = {
@@ -458,6 +636,11 @@ export class BgLoop {
     };
     this.canvas = o.canvas;
     this.onEvent = o.onEvent || (() => {});
+    if (typeof document !== 'undefined') {
+      this._visPaused = !!document.hidden;
+      this._onVis = () => this._applyVisibility();
+      document.addEventListener('visibilitychange', this._onVis);
+    }
 
     if (this.opts.worker !== false && typeof Worker !== 'undefined' &&
         typeof this.canvas.transferControlToOffscreen === 'function') {
@@ -561,6 +744,7 @@ export class BgLoop {
     if (!manifest || !manifest.n) throw new Error('bg-loop: bad manifest');
     this.manifest = manifest;
     this._frameBlob = frameBlob;
+    this._keyPixels.clear();
     this._frameMs = manifest.fps > 0 ? 1000 / manifest.fps : 1000 / 15;
     if (manifest.durations) {
       this._starts = new Float64Array(manifest.n + 1);
@@ -600,9 +784,112 @@ export class BgLoop {
     cv.style.imageRendering = this.opts.smooth === false ? 'pixelated' : '';
   }
 
+  _keyIndexOf(i: number): number {
+    const m = this.manifest as BgzManifest;
+    const ft = m.frameTypes;
+    if (ft) { for (let k = i; k >= 0; k--) if (ft[k] === 'K') return k; }
+    const gop = m.gop || 8;
+    return Math.floor(i / gop) * gop;
+  }
+
+  async _getKeyPixels(keyIdx: number): Promise<Uint8ClampedArray> {
+    const cached = this._keyPixels.get(keyIdx);
+    if (cached) return cached;
+    const m = this.manifest as BgzManifest;
+    const bmp = await createImageBitmap((this._frameBlob as (idx: number) => Blob)(keyIdx));
+    const c = document.createElement('canvas');
+    c.width = m.w; c.height = m.h;
+    const cctx = c.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+    cctx.drawImage(bmp, 0, 0, m.w, m.h);
+    bmp.close();
+    const data = cctx.getImageData(0, 0, m.w, m.h).data;
+    if (this._keyPixels.size >= 2) this._keyPixels.delete(this._keyPixels.keys().next().value as number);
+    this._keyPixels.set(keyIdx, data);
+    return data;
+  }
+
+  async _decodeDelta(blob: Blob, idx: number): Promise<ImageBitmap> {
+    const m = this.manifest as BgzManifest;
+    const step = m.quantStep || 2;
+    const block = m.motion?.block || 32;
+    const range = m.motion?.range || 12;
+    const [gw, gh] = m.motion?.grid || [Math.ceil(m.w / block), Math.ceil(m.h / block)];
+    const buf = await blob.arrayBuffer();
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x445a4742) {
+      return createImageBitmap(new Blob([buf], { type: 'image/webp' }));
+    }
+    const motionLen = dv.getUint32(4, true);
+    const motionBlob = new Blob([buf.slice(8, 8 + motionLen)], { type: 'image/webp' });
+    const residualBlob = new Blob([buf.slice(8 + motionLen)], { type: 'image/webp' });
+    const base = await this._getKeyPixels(this._keyIndexOf(idx));
+    const [motionBmp, residualBmp] = await Promise.all([
+      createImageBitmap(motionBlob), createImageBitmap(residualBlob),
+    ]);
+    if (!this._motionCanvas) {
+      this._motionCanvas = document.createElement('canvas');
+      this._motionCanvas.width = gw; this._motionCanvas.height = gh;
+      this._motionCtx = this._motionCanvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+    }
+    if (!this._workCanvas) {
+      this._workCanvas = document.createElement('canvas');
+      this._workCanvas.width = m.w; this._workCanvas.height = m.h;
+      this._workCtx = this._workCanvas.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D;
+      this._outputImage = this._workCtx.createImageData(m.w, m.h);
+    }
+    const mctx = this._motionCtx as CanvasRenderingContext2D;
+    mctx.drawImage(motionBmp, 0, 0, gw, gh);
+    const mv = mctx.getImageData(0, 0, gw, gh).data;
+    motionBmp.close();
+
+    const rctx = this._workCtx as CanvasRenderingContext2D;
+    rctx.drawImage(residualBmp, 0, 0, m.w, m.h);
+    residualBmp.close();
+    const res = rctx.getImageData(0, 0, m.w, m.h).data;
+
+    const output = this._outputImage as ImageData;
+    const out = output.data;
+    const rowStride = m.w * 4;
+    out.fill(0);
+    for (let by = 0; by < gh; by++) {
+      const y0 = by * block;
+      for (let bx = 0; bx < gw; bx++) {
+        const x0 = bx * block;
+        const vi = (by * gw + bx) * 4;
+        const sx = x0 + mv[vi] - range;
+        const sy = y0 + mv[vi + 1] - range;
+        const cw = Math.min(block, m.w - x0, m.w - sx);
+        const ch = Math.min(block, m.h - y0, m.h - sy);
+        if (sx < 0 || sy < 0 || cw <= 0 || ch <= 0) continue;
+        for (let r = 0; r < ch; r++) {
+          const src = (sy + r) * rowStride + sx * 4;
+          const dst = (y0 + r) * rowStride + x0 * 4;
+          out.set(base.subarray(src, src + cw * 4), dst);
+        }
+      }
+    }
+    for (let p = 0; p < out.length; p += 4) {
+      out[p] += (res[p] - 128) * step;
+      out[p + 1] += (res[p + 1] - 128) * step;
+      out[p + 2] += (res[p + 2] - 128) * step;
+      out[p + 3] = 255;
+    }
+    rctx.putImageData(output, 0, 0);
+    return createImageBitmap(this._workCanvas as HTMLCanvasElement);
+  }
+
   async _decode(i: number): Promise<ImageBitmap> {
     const t = performance.now();
-    const bmp = await createImageBitmap((this._frameBlob as (idx: number) => Blob)(i));
+    const m = this.manifest as BgzManifest;
+    const blob = (this._frameBlob as (idx: number) => Blob)(i);
+    let bmp: ImageBitmap;
+    if (m.mode === 'mc_delta' && m.frameTypes?.[i] === 'D') {
+      const job = this._deltaQueue.then(() => this._decodeDelta(blob, i));
+      this._deltaQueue = job.catch(() => undefined);
+      bmp = await job;
+    } else {
+      bmp = await createImageBitmap(blob);
+    }
     this.stats.decodeMs += performance.now() - t;
     this.stats.decodeCount++;
     return bmp;
@@ -645,11 +932,18 @@ export class BgLoop {
   async start(): Promise<void> {
     await this.ready;
     if (this._destroyed) return;
-    if (this._mode === 'worker') { this._worker?.postMessage({ t: 'start' }); return; }
+    this._started = true;
+    if (this._mode === 'worker') {
+      this._worker?.postMessage({ t: 'start' });
+      if (this._visPaused && !this.opts.paused) this._worker?.postMessage({ t: 'pause' });
+      return;
+    }
     if (this._running) return;
     this._running = true;
     this._t0 = performance.now() - this._offset / (this.opts.speed || 1);
+    this._lastTickNs = 0;
     if (this.opts.paused) this.pause();
+    if (this._visPaused && !this.opts.paused) this._enginePause();
     const loop = (now: number): void => {
       if (!this._running) return;
       this._raf = requestAnimationFrame(loop);
@@ -658,24 +952,50 @@ export class BgLoop {
     this._raf = requestAnimationFrame(loop);
   }
 
-  stop(): void {
-    this.opts.paused = true;
-    if (this._mode === 'worker') { this._worker && this._worker.postMessage({ t: 'pause' }); }
-  }
-
-  pause(): void {
-    this.opts.paused = true;
+  /** 引擎级暂停（不修改 opts.paused）：页面切后台时用 */
+  _enginePause(): void {
     if (this._mode === 'worker') { this._worker && this._worker.postMessage({ t: 'pause' }); return; }
-    if (this._pausedAt == null) this._pausedAt = this._timeAt(performance.now());
+    // 锚定到最后一拍的时刻，避免切后台时定时器已停摆、停表却记成「切回时」的时刻
+    if (this._pausedAt == null) this._pausedAt = this._lastTickNs > 0 ? this._timeAt(this._lastTickNs) : this._timeAt(performance.now());
+    this._lastTickNs = 0;
   }
 
-  resume(): void {
-    this.opts.paused = false;
+  /** 引擎级继续（不检查 opts.paused）：页面回到前台时用 */
+  _engineResume(): void {
     if (this._mode === 'worker') { this._worker && this._worker.postMessage({ t: 'resume' }); return; }
     if (this._pausedAt == null) return;
     this._offset = this._pausedAt;
     this._t0 = performance.now();
     this._pausedAt = null;
+    this._lastTickNs = 0;
+  }
+
+  _applyVisibility(): void {
+    if (this._destroyed) return;
+    const hidden = typeof document !== 'undefined' && !!document.hidden;
+    if (hidden === this._visPaused) return;
+    this._visPaused = hidden;
+    if (!this._started || this.opts.paused) return;
+    if (hidden) this._enginePause(); else this._engineResume();
+  }
+
+  stop(): void {
+    this.opts.paused = true;
+    if (this._mode === 'worker') { this._worker && this._worker.postMessage({ t: 'pause' }); return; }
+    this._enginePause();
+  }
+
+  pause(): void {
+    this.opts.paused = true;
+    if (this._mode === 'worker') { this._worker && this._worker.postMessage({ t: 'pause' }); return; }
+    this._enginePause();
+  }
+
+  resume(): void {
+    this.opts.paused = false;
+    // 后台期间用户/代码恢复：只解除用户暂停，引擎仍保持后台暂停，等回到前台再接着播
+    if (this._visPaused) return;
+    this._engineResume();
   }
 
   setSpeed(v: number): void {
@@ -684,6 +1004,7 @@ export class BgLoop {
     const now = performance.now();
     this._offset = this._timeAt(now);
     this._t0 = now;
+    this._lastTickNs = 0;
   }
 
   resize(): void {
@@ -720,6 +1041,11 @@ export class BgLoop {
 
   _tick(now: number): void {
     if (this.opts.paused || !this.manifest) return;
+    if (this._lastTickNs > 0 && now - this._lastTickNs > STALL_MS && this._pausedAt == null) {
+      // 长时间没跑到本拍（页面切后台 rAF 停摆 / 系统休眠 / 长阻塞）：空白时间不计入时间轴
+      this._offset -= (now - this._lastTickNs - TICK_NOMINAL) * this.opts.speed;
+    }
+    this._lastTickNs = now;
     const [idx] = this._indexAt(this._timeAt(now));
     if (idx === this._drawnIdx) return;
     if (now - this._lastDrawTs < (1000 / this.opts.maxFps) * 0.9) return;
@@ -776,6 +1102,7 @@ export class BgLoop {
 
   destroy(): void {
     this._destroyed = true;
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this._onVis);
     if (this._mode === 'worker') {
       try { this._worker && this._worker.postMessage({ t: 'destroy' }); } catch (e) { void e; }
       try { this._worker && this._worker.terminate(); } catch (e) { void e; }
@@ -809,6 +1136,9 @@ export class BgLoopElement extends HTMLElementBase {
   canvas!: HTMLCanvasElement;
   player: BgLoop | null = null;
   private _ro: ResizeObserver | null = null;
+  /** connectedCallback 已执行。元素从静态 HTML 升级（upgrade）时会先回调 attributeChangedCallback 再回调 connectedCallback，
+   *  用此标记避免带 src 的既有标签被初始化两次（第二次 transferControlToOffscreen 会抛错并导致无法播放）。 */
+  private _live = false;
 
   static get observedAttributes(): string[] { return ['src', 'paused', 'speed']; }
 
@@ -825,12 +1155,12 @@ export class BgLoopElement extends HTMLElementBase {
   }
 
   get fit(): string { return this.getAttribute('fit') || 'cover'; }
-  connectedCallback(): void { this._init(); }
-  disconnectedCallback(): void { this._teardown(); }
+  connectedCallback(): void { this._live = true; this._init(); }
+  disconnectedCallback(): void { this._live = false; this._teardown(); }
 
   attributeChangedCallback(name: string, oldV: string | null, newV: string | null): void {
     if (oldV === newV) return;
-    if (name === 'src') { if (this.isConnected) { this._teardown(); this._init(); } }
+    if (name === 'src') { if (this._live) { this._teardown(); this._init(); } }
     if (name === 'paused' && this.player) { newV != null ? this.player.pause() : this.player.resume(); }
     if (name === 'speed' && this.player) { this.player.setSpeed(parseFloat(newV || '') || 1); }
   }
