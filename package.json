@@ -40,6 +40,19 @@
     "./assets/*": "./assets/*",
     "./package.json": "./package.json"
   },
+  "typesVersions": {
+    "*": {
+      "vue": [
+        "./dist/types/vue/index.d.ts"
+      ],
+      "react": [
+        "./dist/types/react/BgLoopView.d.ts"
+      ],
+      "core": [
+        "./dist/types/core/bg-loop.d.ts"
+      ]
+    }
+  },
   "bin": {
     "bgzpack": "./bin/bgzpack.mjs"
   },
