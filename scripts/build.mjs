@@ -7,12 +7,12 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 
-/** 让 Vue / React 入口复用已构建的核心包，避免两份 BgLoop 运行时 */
+/** 让 Vue / React 入口复用已构建的核心包，避免两份 BgLoop / BgVideo 运行时 */
 function coreExternal(target) {
   return {
     name: 'core-external',
     setup(b) {
-      b.onResolve({ filter: /core\/bg-loop\.js$/ }, () => ({ path: target, external: true }));
+      b.onResolve({ filter: /core\/(bg-loop|bg-video)\.js$/ }, () => ({ path: target, external: true }));
     },
   };
 }
@@ -39,11 +39,11 @@ const jobs = [
   { ...common, entryPoints: ['src/index.ts'], format: 'esm', outfile: 'dist/bgzloop.js' },
   { ...common, entryPoints: ['src/index.ts'], format: 'cjs', outfile: 'dist/bgzloop.cjs' },
   {
-    ...common, entryPoints: ['src/vue/BgLoopView.ts'], format: 'esm', outfile: 'dist/vue.mjs',
+    ...common, entryPoints: ['src/vue/index.ts'], format: 'esm', outfile: 'dist/vue.mjs',
     external: ['vue'], plugins: [coreExternal('./bgzloop.js')],
   },
   {
-    ...common, entryPoints: ['src/vue/BgLoopView.ts'], format: 'cjs', outfile: 'dist/vue.cjs',
+    ...common, entryPoints: ['src/vue/index.ts'], format: 'cjs', outfile: 'dist/vue.cjs',
     external: ['vue'], plugins: [coreExternal('./bgzloop.cjs')],
   },
   {

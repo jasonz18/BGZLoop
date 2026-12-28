@@ -53,7 +53,7 @@ open tools/bgzpack/probe.html          # 终端能力自检（P0）：WebCodecs 
 npm install bgzloop vue
 ```
 
-主入口导出 `<bg-loop>` 自定义元素、`BgLoop` 类、`parseBgz`（webp 帧包）、`<bg-video>` 自定义元素、`BgVideo` 类、`parseBgzH264`（h264 帧包，旧名 `parseBgz2` 保留为别名）、`defineBgVideoTag`、`sniffBgz`（按 magic 嗅探 codec）与 Vue 插件 `BgzLoop`；`bgzloop/vue` 导出 Vue 3 组件 `BgLoopView`（`vue` 为可选 peerDependency，不使用 Vue 时不会加载）。
+主入口导出 `<bg-loop>` 自定义元素、`BgLoop` 类、`parseBgz`（webp 帧包）、`<bg-video>` 自定义元素、`BgVideo` 类、`parseBgzH264`（h264 帧包，旧名 `parseBgz2` 保留为别名）、`defineBgVideoTag`、`sniffBgz`（按 magic 嗅探 codec）与 Vue 插件 `BgzLoop`；`bgzloop/vue` 导出 Vue 3 组件 `BgLoopView`（webp 帧包）与 `BgVideoView`（h264 帧包，底层 `BgVideo`/WebCodecs；`vue` 为可选 peerDependency，不使用 Vue 时不会加载）。
 
 ```js
 // 按文件头 magic 选择运行时
@@ -95,6 +95,29 @@ const loop = ref(null);
 ```
 
 组件 ref 暴露 `pause()` / `resume()` / `setSpeed(v)` / `resize()` / `getStats()` / `resetStats()` / `player` / `isReady`；props 支持 `src`、`paused`、`speed`、`ahead`、`backing`、`worker`、`maxFps`、`dprCap`、`smooth`、`fit`、`poster`、`background`。
+
+`BgVideoView`（h264 帧包）与 `BgLoopView` 的 props / 事件 / ref 方法完全一致；浏览器不支持 WebCodecs 或 H.264 解码时，`ready` 会 reject 并通过 `@error` 传入带 `code`（`no-webcodecs` / `unsupported-codec`）的 `Error`，调用方可保留 poster 或改用 `BgLoopView`：
+
+```vue
+<script setup>
+import { ref } from 'vue';
+import { BgVideoView } from 'bgzloop/vue';
+
+const video = ref(null);
+</script>
+
+<template>
+  <div style="position:relative;height:100vh">
+    <BgVideoView
+      ref="video"
+      src="/bgz/bg.bgz"
+      poster="/bgz/bg.poster.webp"
+      @ready="(m) => console.log('manifest', m)"
+      @error="(e) => console.error(e)"
+    />
+  </div>
+</template>
+```
 
 若模板里直接使用 `<bg-loop>` 原生标签，需让编译器把它当自定义元素：
 
@@ -214,8 +237,8 @@ bash scripts/build-release.sh       # 交叉编译 macOS / Windows / Linux × am
 | ② 文件规范 | `docs/SPEC-webp.md`、`docs/SPEC-h264.md` | `.bgz` 统一容器：magic 标识 codec（`webp` / `h264`）、小端头、manifest、u32 偏移表、独立 WebP 帧 / Annex-B 访问单元、播放/循环语义、校验清单、STORE zip 兼容变体；读取端兼容旧 magic `BGZ1` / `BGZ2` |
 | ③ 前端组件 | `src/core/bg-loop.ts`、`src/core/bg-video.ts`、`src/core/bgz-magic.ts` | TypeScript 严格模式实现：`<bg-loop>`/`<bg-video>` 自定义元素 + `BgLoop`/`BgVideo` 类；Worker+OffscreenCanvas 默认，主线程回退；环形预解码缓冲、墙钟取帧、丢帧不阻塞、坏帧容错；`sniffBgz` 统一嗅探 magic；页面切后台自动停表（`visibilitychange`）、单拍间隔 >64ms 视为挂起不计入时间轴，回到前台从原帧续播（详见 FAQ「页面切到后台一段时间，回来会卡顿吗？」） |
 | ④ 本地可视化 | `tools/bgzpack/view.html`、`tools/bgzpack/probe.html`、`tools/bgzpack/scripts/build_view.py`、`tools/bgzpack/internal/bgz/unpack.go` | 独立拖放播放器（`file://` 直接打开，或 `bgzpack view` 启动本地服务；`.bgz` 按 magic 自动选引擎，mp4 原片走原生 `<video>` 对照）、终端能力自检、查看器生成脚本、Go CLI `unpack` 逐帧解包（与 `tools/bgzpack/python/unpack.py` 逐字节一致；缩略图拼图仅源码侧 Python Pillow） |
-| ④' npm 包与框架示例 | `src/`、`tsconfig.json`、`scripts/build.mjs`、`examples/vue3/`、`examples/react/` | 全 TypeScript 源码（ESM/CJS 双格式 + `tsc` 生成声明）、Vue 3 / React 组件 `BgLoopView`、安装插件、以三方包方式接入的 Vite 示例 |
-| ⑤ 测试用例 | `tests/run_all.sh`、`tests/test_spec.py`、`tests/test_h264_spec.py`、`tests/test_view.mjs`、`tests/test_demo.mjs`、`tests/test_bgvideo.mjs`、`tests/test_visibility.mjs` | webp 帧包单测 9 项（含旧 magic `BGZ1` 兼容）+ h264 帧包单测 7 项（含旧 magic `BGZ2` 兼容）+ 统一查看器 E2E + 组件 E2E（含旧 magic 运行时兼容）+ h264 播放器 E2E（循环两轮、暂停/恢复、resize、backing、`no-webcodecs`/`unsupported-codec`、损坏流 `decode-error`、`<bg-video>`）+ 后台/前台切换 E2E（隐藏停表、回前台 0 丢帧 0 重置、无 `visibilitychange` 时时钟补差不触发 resync 风暴） |
+| ④' npm 包与框架示例 | `src/`、`tsconfig.json`、`scripts/build.mjs`、`examples/vue3/`、`examples/react/` | 全 TypeScript 源码（ESM/CJS 双格式 + `tsc` 生成声明）、Vue 3 组件 `BgLoopView` / `BgVideoView`、React 组件 `BgLoopView`、安装插件、以三方包方式接入的 Vite 示例 |
+| ⑤ 测试用例 | `tests/run_all.sh`、`tests/test_spec.py`、`tests/test_h264_spec.py`、`tests/test_view.mjs`、`tests/test_demo.mjs`、`tests/test_bgvideo.mjs`、`tests/test_visibility.mjs`、`tests/test_vue_views.mjs` | webp 帧包单测 9 项（含旧 magic `BGZ1` 兼容）+ h264 帧包单测 7 项（含旧 magic `BGZ2` 兼容）+ 统一查看器 E2E + 组件 E2E（含旧 magic 运行时兼容）+ h264 播放器 E2E（循环两轮、暂停/恢复、resize、backing、`no-webcodecs`/`unsupported-codec`、损坏流 `decode-error`、`<bg-video>`）+ 后台/前台切换 E2E（隐藏停表、回前台 0 丢帧 0 重置、无 `visibilitychange` 时时钟补差不触发 resync 风暴）+ Vue 组件 E2E（`BgLoopView` webp / `BgVideoView` h264：ready、播放、prop 暂停恢复、ref API、错误分支） |
 | ⑥ Go 转换器 / 随包 CLI | `tools/bgzpack/`、`tools/bgzpack/scripts/`、`bin/bgzpack.mjs` | Go 单文件 CLI + 本地 Web UI + 独立查看器 + 能力自检（`convert` / `inspect` / `unpack` / `doctor` / `ui` / `view` / `probe`），复刻 `tools/bgzpack/python/` 下 `pack_h264.py` / `pack.py` / `unpack.py` 的参数与产物并逐字节对齐，`view` 与 `tools/bgzpack/view.html` 同源；内嵌 `<bg-video>` / `<bg-loop>` 实时预览；`build-release.sh` 交叉编译 macOS / Windows / Linux（amd64 + arm64），`copy-cli.mjs` 同步进 npm 包 `bin/` |
 | 设计文档 | `docs/DESIGN.md`、`docs/FAQ.md` | 架构取舍（viewport vs source、Worker vs 主线程）、调参与常见问题 |
 | 成品示例 | `assets/webp/{bg,demo2}.bgz`、`assets/h264/{bg,demo2,bg.1080p}.bgz` + 各自 `<stem>.poster.webp`；原片在 `assets/src/` | 复杂粒子光球与平滑渐变波纹的 webp 帧包（5.08 MB / 0.86 MB）与 h264 帧包（3.90 MB / 0.96 MB / 1080p 10.41 MB）实际转换产物 |
@@ -232,7 +255,9 @@ BGZLoop/
 │   │   ├── bgz-magic.ts       # .bgz magic（webp / h264）与统一嗅探 sniffBgz
 │   │   ├── bg-loop.ts         # webp 帧包运行时：BgLoop 类 + <bg-loop> + parseBgz
 │   │   └── bg-video.ts        # h264 帧包运行时：BgVideo 类 + <bg-video> + parseBgzH264 + WebCodecs 引擎
-│   ├── vue/BgLoopView.ts      # Vue 3 组件
+│   ├── vue/index.ts           # Vue 入口（导出 BgLoopView / BgVideoView）
+│   ├── vue/BgLoopView.ts      # Vue 3 组件（webp 帧包）
+│   ├── vue/BgVideoView.ts     # Vue 3 组件（h264 帧包）
 │   └── react/BgLoopView.tsx   # React 组件
 ├── bin/                       # npm 随包 Go CLI
 │   ├── bgzpack.mjs            # 跨平台启动器（npx bgzpack / bin 字段入口）

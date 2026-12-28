@@ -20,7 +20,7 @@
       "require": "./dist/bgzloop.cjs"
     },
     "./vue": {
-      "types": "./dist/types/vue/BgLoopView.d.ts",
+      "types": "./dist/types/vue/index.d.ts",
       "import": "./dist/vue.mjs",
       "require": "./dist/vue.cjs"
     },
@@ -74,7 +74,7 @@
     "build:viewer": "python3 tools/bgzpack/scripts/build_view.py",
     "test": "bash tests/run_all.sh",
     "test:spec": "python3 tests/test_spec.py",
-    "test:e2e": "node tests/test_view.mjs && node tests/test_demo.mjs && node tests/test_bgvideo.mjs",
+    "test:e2e": "node tests/test_view.mjs && node tests/test_demo.mjs && node tests/test_bgvideo.mjs && node tests/test_vue_views.mjs",
     "build:cli": "bash tools/bgzpack/scripts/build-release.sh",
     "test:go": "bash tools/bgzpack/scripts/test.sh"
   },
