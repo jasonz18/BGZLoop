@@ -62,6 +62,24 @@ func TestIndexAndHealth(t *testing.T) {
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"ready"`) {
 		t.Fatalf("health: code=%d body=%s", rec.Code, rec.Body.String())
 	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/probe", nil))
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, "VideoDecoder") || !strings.Contains(body, "__bgzVideo") {
+		t.Fatalf("probe page: code=%d len=%d", rec.Code, rec.Body.Len())
+	}
+	if ctype := rec.Header().Get("Content-Type"); !strings.Contains(ctype, "text/html") {
+		t.Fatalf("probe content-type=%q", ctype)
+	}
+	// UI 顶部须有进入能力自检页的入口
+	data, err := webFS.ReadFile("web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `href="/probe"`) {
+		t.Fatal("index.html missing /probe entry")
+	}
 }
 
 // 回归守卫：<bg-video>/<bg-loop> 用 hasAttribute('paused') 判暂停，

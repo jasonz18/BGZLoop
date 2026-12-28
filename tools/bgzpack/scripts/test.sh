@@ -24,7 +24,7 @@ for spec in \
   name="${spec%%:*}"; args="${spec#*:}"
   mkdir -p "$TMP/go/$name" "$TMP/py/$name"
   "$BIN" convert "$ROOT/assets/src/demo2.mp4" -o "$TMP/go/$name/out.bgz" $args --quiet >/dev/null
-  python3 "$ROOT/bgpack/pack_h264.py" "$ROOT/assets/src/demo2.mp4" -o "$TMP/py/$name/out.bgz" $args >/dev/null
+  python3 "$HERE/python/pack_h264.py" "$ROOT/assets/src/demo2.mp4" -o "$TMP/py/$name/out.bgz" $args >/dev/null
   cmp "$TMP/go/$name/out.bgz" "$TMP/py/$name/out.bgz" || { echo "FAIL h264 $name bytes differ"; exit 1; }
   if [ -f "$TMP/py/$name/out.poster.webp" ]; then
     cmp "$TMP/go/$name/out.poster.webp" "$TMP/py/$name/out.poster.webp" || { echo "FAIL h264 $name poster differs"; exit 1; }
@@ -51,7 +51,7 @@ if command -v cwebp >/dev/null; then
   echo "[5/5] webp 产物逐字节对比 pack.py"
   mkdir -p "$TMP/go/w" "$TMP/py/w"
   "$BIN" convert "$ROOT/assets/src/demo2.mp4" -o "$TMP/go/w/out.bgz" --codec webp --height 180 --fps 5 --duration 2 --quality 70 --quiet >/dev/null
-  python3 "$ROOT/bgpack/pack.py" "$ROOT/assets/src/demo2.mp4" -o "$TMP/py/w/out.bgz" --height 180 --fps 5 --duration 2 --quality 70 >/dev/null
+  python3 "$HERE/python/pack.py" "$ROOT/assets/src/demo2.mp4" -o "$TMP/py/w/out.bgz" --height 180 --fps 5 --duration 2 --quality 70 >/dev/null
   cmp "$TMP/go/w/out.bgz" "$TMP/py/w/out.bgz" || { echo "FAIL webp bytes differ"; exit 1; }
   echo "  PASS webp"
 else

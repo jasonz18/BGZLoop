@@ -130,6 +130,7 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /", s.handleIndex)
+	mux.HandleFunc("GET /probe", s.handleProbePage)
 	mux.HandleFunc("GET /assets/bg-video.js", s.handleAsset("web/bg-video.js"))
 	mux.HandleFunc("GET /assets/bg-loop.js", s.handleAsset("web/bg-loop.js"))
 	mux.HandleFunc("GET /api/health", s.handleHealth)
@@ -149,6 +150,18 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	data, err := webFS.ReadFile("web/index.html")
 	if err != nil {
 		http.Error(w, "ui not found", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(data)
+}
+
+// handleProbePage 返回与 tools/bgzpack/probe.html 同源的终端能力自检页（WebCodecs / H.264 / Worker）。
+func (s *Server) handleProbePage(w http.ResponseWriter, r *http.Request) {
+	data, err := webFS.ReadFile("web/probe.html")
+	if err != nil {
+		http.Error(w, "probe page not found", http.StatusInternalServerError)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -651,7 +664,7 @@ func (s *Server) Close() {
 
 // ListenAndServe 监听 127.0.0.1，返回实际访问地址；ctx 取消时优雅关闭。
 func (s *Server) ListenAndServe(ctx context.Context, onReady func(url string)) error {
-	ln, err := s.listen()
+	ln, err := listen(s.cfg.Port, 17863)
 	if err != nil {
 		return err
 	}
@@ -680,10 +693,9 @@ func (s *Server) ListenAndServe(ctx context.Context, onReady func(url string)) e
 	}
 }
 
-func (s *Server) listen() (net.Listener, error) {
-	port := s.cfg.Port
+func listen(port, defaultPort int) (net.Listener, error) {
 	if port == 0 {
-		port = 17863
+		port = defaultPort
 	}
 	for p := port; p < port+11; p++ {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p))

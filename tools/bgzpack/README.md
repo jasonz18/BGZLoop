@@ -17,22 +17,27 @@
 
 ```
 tools/bgzpack/
-├── main.go                         # CLI：convert / inspect / doctor / ui / version
+├── main.go                         # CLI：convert / inspect / unpack / doctor / ui / view / probe / version
+├── view.html / view-video.html / probe.html  # 独立查看器、旧链接跳转壳与能力自检页（可双击）
+├── python/                         # Python 参考实现：pack.py / pack_h264.py / pack_delta.py / unpack.py（逐字节对照基准）
 ├── internal/bgz/
 │   ├── h264.go                     # 复刻 pack_h264.py（参数、切 AU、容器、poster）
 │   ├── webp.go                     # 复刻 pack.py（ffmpeg 解帧 + 并行 cwebp）
 │   ├── container.go                # .bgz 头/manifest/偏移表写出（字段顺序与数字写法对齐 Python）
 │   ├── probe.go                    # ffprobe 探测
 │   ├── inspect.go                  # 读取并校验任意 .bgz（h264/webp/旧 magic BGZ1·BGZ2）
-│   └── bgz_test.go
+│   ├── unpack.go                   # 复刻 unpack.py：导出逐帧 WebP + manifest.json（含 STORE zip 兼容）
+│   └── *_test.go
 ├── internal/toolchain/
 │   ├── toolchain.go                # 定位 ffmpeg/ffprobe/cwebp（环境变量 → 内嵌 → 同目录 → PATH）
 │   └── bundle/                     # 可选：放内嵌二进制（见「方式 B」）
 ├── internal/server/
-│   ├── server.go                   # 本地 HTTP API：上传、任务进度、下载、预览、健康检查
-│   └── web/                        # 内嵌 UI：index.html + bg-video.js + bg-loop.js（由 sync-web.sh 同步）
+│   ├── server.go                   # 本地 HTTP API：上传、任务进度、下载、预览、/probe 自检、健康检查
+│   ├── viewer.go                   # 独立查看器服务：/（查看器）、/probe（能力自检）、/file（自动加载）
+│   └── web/                        # 内嵌 UI：index.html / view.html / probe.html / bg-video.js / bg-loop.js
 └── scripts/
-    ├── sync-web.sh                 # 把 bgpack/bg-video.js、bg-loop.js 同步进 internal/server/web
+    ├── build_view.py               # 由 internal/server/web/{bg-loop.js,bg-video.js} 生成 view.html / probe.html / view-video.html
+    ├── sync-web.sh                 # 把本目录的 view.html / probe.html 同步进 internal/server/web/（go:embed）
     ├── build-release.sh            # 交叉编译 6 平台 + 打 zip
     └── test.sh                     # go test + 与 Python 版逐字节对比 + 规范断言 + inspect
 ```
@@ -48,14 +53,32 @@ bash scripts/build-release.sh                     # 产出 dist/ 下 6 平台 zi
 ```
 
 ```bash
-# 与 python3 bgpack/pack_h264.py <input> -o <out> --height 540 --fps 15 完全等价
+# 与 python3 tools/bgzpack/python/pack_h264.py <input> -o <out> --height 540 --fps 15 完全等价
 ./bgzpack convert assets/src/bg.mp4 -o assets/h264/bg.bgz --height 540 --fps 15
 
 ./bgzpack convert input.mp4 -o out/bg.bgz --height 540 --fps 10 --codec webp --quality 70
 ./bgzpack inspect assets/h264/bg.bgz             # 校验结构，非 0 退出码表示有问题
+./bgzpack unpack assets/webp/bg.bgz -o out/frames # 解出逐帧 WebP 与 manifest.json（--frame N 只取一帧）
 ./bgzpack doctor                                  # 检查三件套来源与版本（--json 可机读）
 ./bgzpack ui                                      # 本地界面；--port 0 随机端口、--no-open 不自动开浏览器
+./bgzpack view assets/h264/bg.bgz                 # 独立查看器（默认 17864，可拖放任意 .bgz / 原片）
+./bgzpack probe                                   # 终端能力自检（默认 17865，WebCodecs / H.264 / Worker）
 ```
+
+### 独立查看器（`bgzpack view`）
+
+与 `tools/bgzpack/view.html` **同源同功能**：页面已内嵌进二进制并同步为本目录的 `view.html`（双击也可直接打开，无需服务器），`probe.html` 为终端能力自检页。
+
+- `bgzpack view [file.bgz|video.mp4] [--port 17864] [--no-open]`：仅监听 `127.0.0.1`，带文件参数时启动后自动加载；`/probe` 为能力自检页。
+- 拖放任意 `.bgz` 按文件头 magic 自动分流 `webp`（`<bg-loop>`）或 `h264`（`<bg-video>` / WebCodecs），兼容旧 magic `BGZ1` / `BGZ2`；`.mp4/.webm` 等原片走浏览器原生 `<video>` 作画质对照。
+- 支持暂停/继续、后备尺寸切换（视口像素 ↔ 素材分辨率）、换文件；帧包正文原样内联两份运行时，不依赖 npm 包或 Python。
+- 来源：`scripts/build_view.py` 读取 `internal/server/web/{bg-loop.js,bg-video.js}`（由仓库根 `npm run build` 生成）生成 `view.html` / `probe.html`，并同时写入 `internal/server/web/` 供 `go:embed` 内嵌；修改查看器模板后重跑 `python3 tools/bgzpack/scripts/build_view.py`（即根目录 `npm run build:viewer`）再构建；`scripts/sync-web.sh` 作为发布前兜底同步。
+
+### 终端能力自检（`bgzpack probe` / `/probe`）
+
+与 `tools/bgzpack/probe.html` **同源同功能**：检测目标终端浏览器的 Chromium 版本、`VideoDecoder`、`Worker + OffscreenCanvas`、`createImageBitmap`、`isConfigSupported`（540p / 1080p H.264）、`<video>.canPlayType`，可拖入一个 `.bgz`（h264 帧包）做真实解码测试（先 Worker，失败再主线程），结果一键复制 JSON 给开发。
+
+- `bgzpack probe [--port 17865] [--no-open]`：仅监听 `127.0.0.1`，直接打开 `http://127.0.0.1:17865/probe`；`bgzpack view` 的 `/probe`、`bgzpack ui` 的 `/probe` 以及 UI 顶部「终端能力自检 ↗」入口均指向同一内嵌页；也可双击本目录的 `probe.html` 离线使用。
 
 参数与 `pack_h264.py` 一一对应：`--width --height --fps --crf --gop --all-intra --preset --start --duration --threads --poster-quality --no-poster --keep-h264`；`--codec webp` 时为 `pack.py` 的 `--quality --method --color-matrix --max-frames --keep-frames`。差异：`-o` 可省略（默认输出到输入同目录 `<stem>.bgz`），flag 与位置参数可任意顺序混写，进度显示在 stderr（TTY 才画），stdout 始终是 JSON 统计。
 
@@ -94,10 +117,10 @@ bash scripts/build-release.sh                     # 产出 dist/ 下 6 平台 zi
 
   预设按钮上的小字与提示行会实时显示适配结果（如「已按源视频 640×360 · 30fps 适配」）；手动改过参数后切文件不会被覆盖，只更新按钮标签。探测失败（GIF / 损坏文件）按 1080p·30fps 源保守估算。
 - 右侧：阶段进度条（探测 → 编码 → 封装 → 海报）、统计卡片（体积/分辨率/帧数/关键帧/编码串/耗时）、`.bgz` 与 `poster.webp` 下载、**内嵌 `<bg-video>` / `<bg-loop>` 实时循环预览**、**全屏预览**（结果区「⛶ 全屏预览」按钮 / 预览右上角「⛶ 全屏」/ 双击预览区进入；全屏铺满整屏并按 `cover` 裁切、`ResizeObserver` 自动 resize 继续播放，左下角显示文件名·分辨率·帧数·帧率，右上角「✕ 退出全屏」/ Esc / 双击退出；预览失败回退的 poster 同样可全屏看）
-- 顶部工具链状态灯：ffmpeg / cwebp 版本或缺失
+- 顶部工具链状态灯：ffmpeg / cwebp 版本或缺失，以及「终端能力自检 ↗」入口（打开 `/probe` 检测目标浏览器能力）
 - 支持中文文件名（输出名安全化，如 `循环 背景.mp4` → `循环-背景.bgz`）
 
-API（供自动化）：`GET /api/health`、`POST /api/probe`（multipart `file` → `{width,height,fps,duration}`，临时文件用完即删）、`POST /api/convert`（multipart：`file` + 参数）、`GET /api/jobs/{id}`、`GET /api/jobs/{id}/download?kind=bgz|poster`、`GET /api/jobs/{id}/preview`。
+API（供自动化）：`GET /api/health`、`GET /probe`（终端能力自检页）、`POST /api/probe`（multipart `file` → `{width,height,fps,duration}`，临时文件用完即删）、`POST /api/convert`（multipart：`file` + 参数）、`GET /api/jobs/{id}`、`GET /api/jobs/{id}/download?kind=bgz|poster`、`GET /api/jobs/{id}/preview`。
 
 ## 为什么 UI 用「本地 HTTP + 浏览器」而不是 Wails / Fyne
 
@@ -120,6 +143,7 @@ API（供自动化）：`GET /api/health`、`POST /api/probe`（multipart `file`
 ## 已知差异 / 注意
 
 - `--codec webp` 的 stdout 统计不含 `pack.py` 的 `loop_seam`（需要 PIL 计算首尾帧差）；其余字段一致。
+- `unpack` 导出的逐帧 WebP 与 `manifest.json` 和 `tools/bgzpack/python/unpack.py` 逐字节一致（含 STORE zip 兼容），但不含 `--sheet` 缩略图拼图与 `mc_delta` 差分重建（这两项依赖 Pillow/numpy，仅源码侧 Python 版提供）。
 - 字节一致性依赖**相同版本的 ffmpeg/x264/cwebp**；换版本后编码码流可能不同（规格仍兼容），这是 x264 本身的性质，Python 版同理。
 - 服务端 `summary.output` 是任务临时目录下的绝对路径（仅元信息，UI 不展示）。
 - 更新播放器脚本后运行 `scripts/sync-web.sh` 重新同步 `internal/server/web/` 再构建。

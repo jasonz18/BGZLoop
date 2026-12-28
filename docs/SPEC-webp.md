@@ -2,7 +2,7 @@
 
 webp 帧包是 BGZLoop 项目定义的**背景动画帧包**格式（旧称 BGZ1）：把一段视频按帧解码为独立的 WebP 静帧，顺序拼装进一个单文件 `.bgz`，附带帧偏移索引与播放清单。
 
-> `.bgz` 是本项目自定义容器，**不是 gzip / bgzip / tar.gz**，不能用 gzip 或系统归档工具解压。解包请用 `bgpack/unpack.py`。
+> `.bgz` 是本项目自定义容器，**不是 gzip / bgzip / tar.gz**，不能用 gzip 或系统归档工具解压。解包请用 `tools/bgzpack/python/unpack.py`。
 >
 > **与 h264 帧包的关系**：所有帧包共用扩展名 `.bgz` 与同一套容器骨架，第 0~3 字节 magic 标明负载 codec —— `webp`（本规范，逐帧 WebP）或 `h264`（`docs/SPEC-h264.md`，H.264 Annex-B 访问单元）。运行时先看 magic 再选解析器，不需要读 manifest 就能分流；以后新增 codec 只需新增一个 magic 取值与对应运行时。
 >
@@ -95,16 +95,16 @@ webp 帧包是 BGZLoop 项目定义的**背景动画帧包**格式（旧称 BGZ1
 
 ## 7. 与 STORE zip 变体的关系
 
-`research/assets/*/pack.zip` 是等价的**标准 zip（STORE，无 deflate）**变体：
+与 `.bgz` 等价的**标准 zip（STORE，无 deflate）**变体（兼容旧版 research 资产使用的 `frames/width/height` 命名）：
 
 ```
-manifest.json      # 与 BGZ 等价的清单（旧版 research 资产使用 frames/width/height 命名）
+manifest.json      # 与 BGZ 等价的清单（旧版资产使用 frames/width/height 命名）
 f0000.webp
 f0001.webp
 ...
 ```
 
-`bgpack/unpack.py` 同时支持 webp 帧包（含旧 magic `BGZ1`）与 STORE zip；它把旧版 `frames/width/height` 归一化为 `n/w/h`。zip 体积仅比 BGZ 多约 2 KB，优点是可用系统归档工具直接打开；BGZ 的优点是单文件、偏移表零拷贝切片、一次 `fetch` 完成。
+`tools/bgzpack/python/unpack.py` 同时支持 webp 帧包（含旧 magic `BGZ1`）与 STORE zip；它把旧版 `frames/width/height` 归一化为 `n/w/h`。zip 体积仅比 BGZ 多约 2 KB，优点是可用系统归档工具直接打开；BGZ 的优点是单文件、偏移表零拷贝切片、一次 `fetch` 完成。
 
 ## 8. 资源预算与示例
 

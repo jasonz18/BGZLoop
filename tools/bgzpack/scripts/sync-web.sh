@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# 把仓库根 bgpack/ 下的播放器脚本同步进 Go 工具的嵌入目录（UI 预览用）。
+# 把 tools/bgzpack/ 下的查看器 / 自检页同步进 internal/server/web/（go:embed 内嵌）：
+#   - bg-loop.js / bg-video.js 由 `npm run build` 直接生成在 tools/bgzpack/internal/server/web/
+#   - view.html / probe.html 由 scripts/build_view.py 生成，规范位置在 tools/bgzpack/，
+#     同时写回 internal/server/web/；本脚本用于发布前兜底同步
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-ROOT="$(cd "$HERE/../.." && pwd)"
-cp "$ROOT/bgpack/bg-video.js" "$HERE/internal/server/web/bg-video.js"
-cp "$ROOT/bgpack/bg-loop.js" "$HERE/internal/server/web/bg-loop.js"
-echo "synced bg-video.js / bg-loop.js -> internal/server/web/"
+for f in view.html probe.html; do
+  cp "$HERE/$f" "$HERE/internal/server/web/$f"
+done
+echo "synced view.html / probe.html -> internal/server/web/"

@@ -1,11 +1,11 @@
-// Verify bgpack/view.html works on file:// (no server) and survives repeated loads / backing switches.
+// Verify tools/bgzpack/view.html works on file:// (no server) and survives repeated loads / backing switches.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const VIEW = path.join(ROOT, 'bgpack/view.html');
+const VIEW = path.join(ROOT, 'tools/bgzpack/view.html');
 const BGZ = process.argv[2] ? path.resolve(process.argv[2]) : path.join(ROOT, 'assets/webp/bg.bgz');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'v-'));
 const port = 33000 + Math.floor(Math.random() * 2000);
@@ -52,7 +52,7 @@ console.log('pause         ', { frozen: a === b, drawn: a });
 await ev(`document.getElementById('b-pause').click()`); await sleep(700);
 console.log('resume        ', { status: await ev(`document.getElementById('chip-stat').textContent`) });
 // legacy alias: view-video.html is now only a tiny redirect shell -> merged view.html
-const { targetId: aliasId } = await rpc('Target.createTarget', { url: 'file://' + path.join(ROOT, 'bgpack/view-video.html') });
+const { targetId: aliasId } = await rpc('Target.createTarget', { url: 'file://' + path.join(ROOT, 'tools/bgzpack/view-video.html') });
 await sleep(900);
 const { sessionId: aliasSid } = await rpc('Target.attachToTarget', { targetId: aliasId, flatten: true });
 const alias = JSON.parse((await rpc('Runtime.evaluate', { expression: `JSON.stringify({href: location.href.split('/').pop(), hasViewer: !!document.getElementById('file') && !!document.getElementById('cv')})`, returnByValue: true }, aliasSid)).result.value);

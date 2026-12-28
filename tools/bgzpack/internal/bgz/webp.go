@@ -56,7 +56,7 @@ var validColorMatrix = map[string]bool{
 	"auto": true, "bt709": true, "bt601": true, "smpte170m": true, "bt470bg": true,
 }
 
-// PackWebp 复刻 bgpack/pack.py：ffmpeg 解帧成 PNG → cwebp 逐帧编码 → .bgz（magic webp）。
+// PackWebp 复刻 tools/bgzpack/python/pack.py：ffmpeg 解帧成 PNG → cwebp 逐帧编码 → .bgz（magic webp）。
 func PackWebp(ctx context.Context, o WebpOptions) (*WebpSummary, error) {
 	t0 := time.Now()
 	rep := func(stage string, frac float64, detail string) {

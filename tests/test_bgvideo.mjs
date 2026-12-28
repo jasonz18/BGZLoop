@@ -1,5 +1,5 @@
-// E2E for h264 pack runtime (bgpack/bg-video.js / BgVideo / <bg-video>), asset magic "h264" (assets/h264/*.bgz):
-//   A. unified viewer bgpack/view.html on file:// (drag-drop: h264 pack, pause/resume, backing switch, reload, mp4 compare)
+// E2E for h264 pack runtime (tools/bgzpack/internal/server/web/bg-video.js / BgVideo / <bg-video>), asset magic "h264" (assets/h264/*.bgz):
+//   A. unified viewer tools/bgzpack/view.html on file:// (drag-drop: h264 pack, pause/resume, backing switch, reload, mp4 compare)
 //   B. direct API on http:// (Worker + OffscreenCanvas): 2 loop rounds, paused start/resume, speed, resize, backing=source
 //   B3. legacy magic "BGZ2" + manifest.v=2 read-compat (sniff/parse/BgVideo)
 //   C. error paths: no VideoDecoder (main fallback) -> error.code='no-webcodecs'; bad codec -> 'unsupported-codec';
@@ -13,7 +13,7 @@ import http from 'node:http';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const BGZ = path.join(ROOT, 'assets/h264/bg.bgz');
-const VIEW = path.join(ROOT, 'bgpack/view.html');
+const VIEW = path.join(ROOT, 'tools/bgzpack/view.html');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.bgz': 'application/octet-stream', '.mp4': 'video/mp4', '.webp': 'image/webp' };
 const server = http.createServer((req, res) => {
   const f = path.join(ROOT, decodeURIComponent(new URL(req.url, 'http://x').pathname));
@@ -73,7 +73,7 @@ async function openTarget(url, opts = {}) {
 }
 
 /* ------------------------------------------------------------------ A. viewer on file:// */
-console.log('[A] bgpack/view.html on file://');
+console.log('[A] tools/bgzpack/view.html on file://');
 {
   const t = await openTarget('file://' + VIEW);
   await sleep(500);
@@ -141,10 +141,10 @@ console.log('[A] bgpack/view.html on file://');
 /* ------------------------------------------------------------------ B/C/D. direct API on http:// */
 console.log('[B] direct API: loop 2 rounds at speed=2, pause/resume, worker mode');
 {
-  const t = await openTarget(`http://127.0.0.1:${PORT}/bgpack/view.html`);
+  const t = await openTarget(`http://127.0.0.1:${PORT}/tools/bgzpack/view.html`);
   await sleep(400);
   const r = JSON.parse(await t.ev(`(async () => {
-    const mod = await import('/bgpack/bg-video.js');
+    const mod = await import('/tools/bgzpack/internal/server/web/bg-video.js');
     const buf = await (await fetch('/assets/h264/bg.bgz')).arrayBuffer();
     const c = document.createElement('canvas'); c.width = 640; c.height = 360; document.body.appendChild(c);
     const events = [];
@@ -168,7 +168,7 @@ console.log('[B] direct API: loop 2 rounds at speed=2, pause/resume, worker mode
 
   console.log('[B2] paused start / speed / resize / backing=source');
   const r2 = JSON.parse(await t.ev(`(async () => {
-    const mod = await import('/bgpack/bg-video.js');
+    const mod = await import('/tools/bgzpack/internal/server/web/bg-video.js');
     const buf = await (await fetch('/assets/h264/bg.bgz')).arrayBuffer();
     const c = document.createElement('canvas'); c.style.cssText = 'position:fixed;left:0;top:0;width:480px;height:270px'; document.body.appendChild(c);
     const events = [];
@@ -203,7 +203,7 @@ console.log('[B] direct API: loop 2 rounds at speed=2, pause/resume, worker mode
 
   console.log('[B3] legacy magic BGZ2 + manifest.v=2 still accepted (read-compat)');
   const r2b = JSON.parse(await t.ev(`(async () => {
-    const mod = await import('/bgpack/bg-video.js');
+    const mod = await import('/tools/bgzpack/internal/server/web/bg-video.js');
     const buf = await (await fetch('/assets/h264/bg.bgz')).arrayBuffer();
     const sniffNew = mod.sniffBgz(buf);
     const u8 = new Uint8Array(buf.slice(0));
@@ -224,7 +224,7 @@ console.log('[B] direct API: loop 2 rounds at speed=2, pause/resume, worker mode
 
   console.log('[C1] missing VideoDecoder (main fallback) -> error.code=no-webcodecs');
   const r3 = JSON.parse(await t.ev(`(async () => {
-    const mod = await import('/bgpack/bg-video.js');
+    const mod = await import('/tools/bgzpack/internal/server/web/bg-video.js');
     const buf = await (await fetch('/assets/h264/bg.bgz')).arrayBuffer();
     const c = document.createElement('canvas'); document.body.appendChild(c);
     const desc = Object.getOwnPropertyDescriptor(window, 'VideoDecoder');
@@ -242,7 +242,7 @@ console.log('[B] direct API: loop 2 rounds at speed=2, pause/resume, worker mode
 
   console.log('[C2] unsupported codec (worker mode) -> error.code=unsupported-codec');
   const r4 = JSON.parse(await t.ev(`(async () => {
-    const mod = await import('/bgpack/bg-video.js');
+    const mod = await import('/tools/bgzpack/internal/server/web/bg-video.js');
     const buf = await (await fetch('/assets/h264/bg.bgz')).arrayBuffer();
     const u8 = new Uint8Array(buf.slice(0));
     const needle = new TextEncoder().encode('avc1.4D401F');
@@ -263,7 +263,7 @@ console.log('[B] direct API: loop 2 rounds at speed=2, pause/resume, worker mode
 
   console.log('[C3] corrupted AUs -> decode-error event, page stays alive');
   const r5 = JSON.parse(await t.ev(`(async () => {
-    const mod = await import('/bgpack/bg-video.js');
+    const mod = await import('/tools/bgzpack/internal/server/web/bg-video.js');
     const buf = await (await fetch('/assets/h264/bg.bgz')).arrayBuffer();
     const u8 = new Uint8Array(buf.slice(0));
     const dv = new DataView(u8.buffer);

@@ -2,7 +2,7 @@
 
 h264 帧包是 BGZLoop 项目定义的 **H.264 Annex-B 单文件帧包**（旧称 BGZ2）：把一个视频编码为 H.264 码流，按**访问单元（Access Unit, AU）**切片并顺序拼装进一个单文件 `.bgz`，附带偏移索引与播放清单。
 
-> `.bgz` 是本项目自定义容器，**不是 MP4、不是 gzip/tar**，不能直接拖进播放器。运行时由 `parseBgzH264()`（WebCodecs `VideoDecoder`）消费；打包用 `bgpack/pack_h264.py`。
+> `.bgz` 是本项目自定义容器，**不是 MP4、不是 gzip/tar**，不能直接拖进播放器。运行时由 `parseBgzH264()`（WebCodecs `VideoDecoder`）消费；打包用 `tools/bgzpack/python/pack_h264.py`。
 > 与 webp 帧包（`docs/SPEC-webp.md`）的关系：共用「`.bgz` 单文件 + 偏移表 + 零 demux」的容器骨架，magic 由 `webp` 换成 `h264`，负载由「逐帧 WebP」换成「H.264 Annex-B 访问单元」，**不写 `description`（avcC）**，由 `VideoDecoder` 直接按 Annex-B 解析。
 >
 > **兼容性**：v2.0 起写出的 magic 为 `h264`、`manifest.v = 1`；旧版 magic `BGZ2` + `manifest.v = 2` 仍被读取端（`parseBgzH264` / `parseBgz2` / `<bg-video>` / 统一查看器）接受，但不再写出。
@@ -132,8 +132,8 @@ start_code(3|4) | nal_header(1, 0x67) | profile_idc(1) | constraint_flags(1) | l
 ## 7. 打包器 CLI
 
 ```bash
-python3 bgpack/pack_h264.py input.mp4 -o out/bg.bgz --height 540 --fps 15
-python3 bgpack/pack_h264.py input.mp4 -o out/bg.bgz --all-intra --crf 28
+python3 tools/bgzpack/python/pack_h264.py input.mp4 -o out/bg.bgz --height 540 --fps 15
+python3 tools/bgzpack/python/pack_h264.py input.mp4 -o out/bg.bgz --all-intra --crf 28
 ```
 
 参数：`--width` `--height` `--fps` `--crf` `--gop` `--all-intra` `--preset` `--start` `--duration` `--threads` `--poster-quality` `--no-poster` `--keep-h264`。

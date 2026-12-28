@@ -2,7 +2,7 @@
 
 > **命名说明（v2.0）**：本文件是实测记录，数据文件名沿用当时命名（`bgz2*.json`、用例名 `wcw_*`）。文中「h264 帧包」原名 BGZ2（magic 现为 `h264`），「webp 帧包」原名 BGZ1（magic 现为 `webp`）；两者扩展名统一为 `.bgz`。
 
-完整数据、图表与结论见 `report/index.html`（由 `report/build_report.py` 从原始 JSON 生成）。
+> **数据存档说明**：配套的基准台（`bench.mjs` / `cases.js`）、候选资产、原始 JSON 与可行性报告已从仓库移除；本文保留实测数字与结论作为历史记录，复测需重新搭建等价基准台。
 
 ## 1. 测试台
 
@@ -25,41 +25,18 @@
 | `decodeMs` | webp 帧包：`createImageBitmap` 端到端耗时；h264 帧包：`decoder.decode()` 入队调用耗时（WebCodecs 异步解码，不含真实解码 CPU） | 解码延迟（两套口径不同，不可横向比较） |
 | `drawSeam` | 仅 `--seam` 且 h264 帧包用例：每 ~8ms 轮询 `getStats().drawn` 记录绘制推进时刻 | 绘制帧间隔 p50/p95/max、>1.5/2.5 帧停顿计数、跨轮（`drawn % n == 0`）接缝间隔 |
 
-## 3. 用例矩阵（`research/bench/cases.js`）
+## 3. 用例矩阵
 
 - 基线：`blank`（空页）、`static`（静态首帧）
 - 视频路径：`video_orig`（原 MP4 + AAC）、`video_noaudio`（`-an` 仅去音轨）、`video_960_15`（H.264 960×540 15fps 无音轨）
 - 图像动画：`apng_960_15`、`animwebp_960_15`、`animwebp_640_15`
 - 其它：`sprite_480_12`（雪碧图 + canvas 裁切）、`webcodecs_960_15`（Annex-B H.264 → VideoDecoder → canvas）
 - webp 帧包帧包：`pack_960_10`、`pack_960_15`、`pack_640_10`、`pack_640_15`、`pack_960_12`、`pack_960_30`、`pack_1280_15`、`pack_960_15_main_vp`（主线程+视口）、`pack_960_15_w_src`（Worker+源尺寸）、`pack_960_15_main_src`、`pack_960_15_ahead10`
-- h264 帧包帧包（生产版 `BgVideo`：Worker + OffscreenCanvas，`backing=viewport`，`ahead=6`）：`wcw_960_15`（GOP gop15/crf23，960×540 15fps，默认档）、`wcw_960_10`（GOP gop15/crf23，10fps）、`wcai_960_15`（All-Intra crf23，15fps）。素材由 `python3 research/gen_assets.py h264` 重建到 `research/assets/h264/`（该目录在 `.gitignore` 内）
+- h264 帧包帧包（生产版 `BgVideo`：Worker + OffscreenCanvas，`backing=viewport`，`ahead=6`）：`wcw_960_15`（GOP gop15/crf23，960×540 15fps，默认档）、`wcw_960_10`（GOP gop15/crf23，10fps）、`wcai_960_15`（All-Intra crf23，15fps）
 
-## 4. 复现命令
+## 4. 复测说明
 
-```bash
-# 全量单轮（21 个用例）
-node research/bench/bench.mjs --sec 10 --settle 2.5
-
-# 关键用例交错 3 轮
-CASES="blank,video_orig,video_960_15,animwebp_640_15,pack_960_15,pack_960_15_main_vp,pack_960_15_w_src,pack_960_10,pack_640_15,pack_640_10"
-for r in 1 2 3; do
-  SH=$(python3 -c "import random; c='$CASES'.split(','); random.seed($r*7); random.shuffle(c); print(','.join(c))")
-  node research/bench/bench.mjs --cases "$SH" --out final.json --append --sec 10 --settle 2.5
-done
-
-# 重建对比报告
-python3 report/build_report.py
-
-# h264 帧包基准（先重建素材：python3 research/gen_assets.py h264）
-CASES="blank,video_960_15,pack_960_15,pack_960_10,wcw_960_15,wcw_960_10,wcai_960_15"
-for r in 1 2 3; do
-  SH=$(python3 -c "import random; c='$CASES'.split(','); random.seed($r*7); random.shuffle(c); print(','.join(c))")
-  node research/bench/bench.mjs --cases "$SH" --out bgz2.json --append --sec 10 --settle 2.5
-done
-
-# h264 帧包循环接缝（42s ≈ 3.2 轮；--seam 开启 getStats 轮询，有额外开销，不用于 CPU 对比）
-node research/bench/bench.mjs --cases "wcw_960_15,wcw_960_10,wcai_960_15" --out bgz2-seam.json --sec 42 --settle 2.5 --seam
-```
+原基准台（`bench.mjs` / `cases.js`）、候选资产与原始 JSON 已随调研目录移除，历史复测命令不再可执行；如需复测，请重新搭建同等环境的 headless Chrome 基准台（CDP 采集 CPU / 主线程任务 / rAF，播放器用例可参考 `tests/` 中的现成页面）。
 
 ## 5. 核心结果摘要（3 轮交错中位数）
 
@@ -79,17 +56,17 @@ node research/bench/bench.mjs --cases "wcw_960_15,wcw_960_10,wcai_960_15" --out 
 
 ## 6. 迁移到目标环境
 
-上述绝对核数依赖宿主机 CPU；迁移到 Robot 的 Linux 容器时，把 `research/bench/` 与 `assets/` 拷过去，执行 §4 命令复测绝对值。相对关系（Worker+视口 > 主线程+视口 > Worker+源尺寸；10fps > 15fps > 30fps）由合成架构决定，具备跨机器参考性。
+上述绝对核数依赖宿主机 CPU；如需在 Robot 的 Linux 容器复测绝对值，需要重新搭建基准台。相对关系（Worker+视口 > 主线程+视口 > Worker+源尺寸；10fps > 15fps > 30fps）由合成架构决定，具备跨机器参考性。
 
 
 ## 7. h264 帧包（WebCodecs H.264，生产版 `BgVideo`）实测
 
 > 日期：2026-12-25。测试台同上（i5-1038NG7 / Chrome 150.0.7871.125 headless `--disable-gpu --disable-accelerated-video-decode` / 1920×1080 DPR=1 / 2.5s 预热 + 10s 窗口）。
-> 原始数据：`research/bench/bgz2.json`（批 1）、`bgz2-confirm.json`（批 2）、`bgz2-confirm2.json`（批 3）、`bgz2-seam.json`（接缝）。日志同名 `.log`。
+> 原始 JSON 与日志已随调研目录移除，本章保留实测结果。
 
-**环境说明（重要）**：三批运行期间主机 load average 在 **8.8–23.3** 波动（用户 Chrome 17 个进程 + 两个 Vite dev server 常驻），单次 CPU 读数离散度达 sd 0.04–0.07 核。因此每批仍按 §4 做 3 轮随机交错并取**同批配对差**；下表同时给出分批中位数与三批合并中位数（不合并不同批的原始值做假配对）。`--seam` 轮询会抬高 task/CPU（task 2.6–2.7%），接缝批次不用于 CPU 对比。
+**环境说明（重要）**：三批运行期间主机 load average 在 **8.8–23.3** 波动（用户 Chrome 17 个进程 + 两个 Vite dev server 常驻），单次 CPU 读数离散度达 sd 0.04–0.07 核。因此每批仍做 3 轮随机交错并取**同批配对差**；下表同时给出分批中位数与三批合并中位数（不合并不同批的原始值做假配对）。`--seam` 轮询会抬高 task/CPU（task 2.6–2.7%），接缝批次不用于 CPU 对比。
 
-### 7.1 被测资产（`research/assets/h264/info.json`）
+### 7.1 被测资产（h264 基准帧包）
 
 | 用例 | 规格 | 字节 / MB | AU 数 | 关键帧 | codec | SSIM All |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -133,7 +110,7 @@ node research/bench/bench.mjs --cases "wcw_960_15,wcw_960_10,wcai_960_15" --out 
 | 体积 | GOP crf23 ≤ **4.5 MB**；All-Intra 仅当 ≤6 MB 且画质不低于 GOP | 3.90 MB / 3.56 MB；All-Intra 7.70 MB 且 SSIM 0.9696 < 0.9798 | ✅ / All-Intra 排除 |
 | 循环接缝（`--seam`，42s ≈ 3.2 轮） | 连续 3 轮无 >1 帧黑/停顿 | 见 §7.5 | ✅ 接缝处无停顿 |
 
-### 7.5 循环接缝（`research/bench/bgz2-seam.json`，42s，3 次跨轮）
+### 7.5 循环接缝（42s，3 次跨轮）
 
 | 用例 | drawn | wraps | 接缝间隔 ms | 全程 draw 间隔 p50 / p95 / max | >1.5 帧 | >2.5 帧 | missed / resets / decodeErrors |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -149,4 +126,4 @@ node research/bench/bench.mjs --cases "wcw_960_15,wcw_960_10,wcai_960_15" --out 
 - **与 webp 帧包对比**：15fps 体积 3.90 MB vs 7.86 MB（**−50.3%**），10fps 3.56 MB vs 5.08 MB（**−29.9%**）；CPU 同档（配对差中位 −0.014 / +0.006 核，均在噪声内）；task 占比略高（1.19% vs 1.01%）但同处 <2% 区间。**结论：h264 帧包在同 CPU 档位下拿到约 30–50% 体积收益**，代价是依赖 `VideoDecoder` + H.264 软解。
 - **与 P1 临时 Worker 原型对比**：原型 5 轮中位数 0.380 核（15fps）/ 0.328 核（10fps），生产版合并 0.397 / 0.335，差异在主机噪声内 → **生产版 `BgVideo` 没有可测的额外开销**。
 - **All-Intra 不推荐**：CPU 同档（0.419 核），体积 7.70 MB 且 SSIM 更低。
-- **局限**：① 主机后台负载高（load avg 8.8–23.3），绝对核数对负载敏感，跨机器请按 §4 复测同批基线；② 目标 Robot 镜像 Chrome 尚未跑 P0 探测；③ `wcw_960_10` 未单独测 SSIM。
+- **局限**：① 主机后台负载高（load avg 8.8–23.3），绝对核数对负载敏感，跨机器需自建基准台复测同批基线；② 目标 Robot 镜像 Chrome 尚未跑 P0 探测；③ `wcw_960_10` 未单独测 SSIM。

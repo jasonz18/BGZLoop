@@ -4,13 +4,13 @@
 
 `.bgz` 是 BGZLoop 自定义单文件容器（不是 gzip/bgzip，不能用系统归档工具解压）。所有帧包共用 `.bgz` 扩展名，文件头前 4 字节 magic 标明负载 codec：`webp`（WebP 帧包）或 `h264`（H.264 帧包）；读取端同时兼容旧 magic `BGZ1` / `BGZ2`。三种方式：
 
-1. **动起来看**：双击 `bgpack/view.html`（无需服务器/联网），拖入任意 `.bgz` 即可循环播放 —— 查看器按 magic 自动分流到 `<bg-loop>`（webp）或 `<bg-video>`（h264），支持暂停、切换后备尺寸、换文件；也接受 `.mp4/.webm` 原片走原生 `<video>` 做画质对照。
-2. **逐帧看**（仅 webp 帧包）：`python3 bgpack/unpack.py assets/webp/bg.bgz -o out/frames --sheet out/contact.png`，解出 WebP 静帧与缩略图拼图；也可 `python3 bgpack/unpack.py assets/webp/bg.bgz --frame 30 -o out/` 只取一帧。
-3. **页面里看**：webp 帧包 `<bg-loop src="assets/webp/bg.bgz"></bg-loop>`（`demo/index.html`）；h264 帧包 `<bg-video src="assets/h264/bg.bgz"></bg-video>`（`demo/video.html`），通过 http(s) 打开。
+1. **动起来看**：双击 `tools/bgzpack/view.html`（无需服务器/联网），拖入任意 `.bgz` 即可循环播放 —— 查看器按 magic 自动分流到 `<bg-loop>`（webp）或 `<bg-video>`（h264），支持暂停、切换后备尺寸、换文件；也接受 `.mp4/.webm` 原片走原生 `<video>` 做画质对照。
+2. **逐帧看**（仅 webp 帧包）：`python3 tools/bgzpack/python/unpack.py assets/webp/bg.bgz -o out/frames --sheet out/contact.png`，解出 WebP 静帧与缩略图拼图；也可 `python3 tools/bgzpack/python/unpack.py assets/webp/bg.bgz --frame 30 -o out/` 只取一帧。
+3. **页面里看**：webp 帧包 `<bg-loop src="assets/webp/bg.bgz"></bg-loop>`（引入 `tools/bgzpack/internal/server/web/bg-loop.js`）；h264 帧包 `<bg-video src="assets/h264/bg.bgz"></bg-video>`（引入 `tools/bgzpack/internal/server/web/bg-video.js`），通过 http(s) 打开；Vue / React 示例见 `examples/vue3/`、`examples/react/`。
 
 ## 为什么在查看器里感觉比原视频暗？
 
-先确认刷新了最新版 `bgpack/view.html`：旧版播放时盖着一层暗色渐变遮罩（中心 15%、边缘 72%），现已改为播放态自动隐藏。其余可能原因：
+先确认刷新了最新版 `tools/bgzpack/view.html`：旧版播放时盖着一层暗色渐变遮罩（中心 15%、边缘 72%），现已改为播放态自动隐藏。其余可能原因：
 
 - 源视频无色彩标签时，ffmpeg 默认 BT.601 解码，Chrome `<video>` 对 HD 视频按 BT.709 解码，存在约 2–3/255 的亮度与 R/G 微差；如需强制 BT.709 可给 `pack.py` 加 `--color-matrix bt709`，但实测默认 `auto` 与 Chrome 视频平均色差更小。
 - 动画本身可能随时间缓慢变亮，比较时需停在同一时刻。
@@ -61,14 +61,14 @@ v2.0 起扩展名统一为 `.bgz`，看前 4 字节 magic 即可区分（不需�
 
 代码里用 `sniffBgz(buf)` → `{ codec: 'webp' | 'h264', legacy: boolean } | null`。h264 帧包**不是 MP4**，不能拖进系统播放器或解压工具。
 
-1. **动起来看**：双击 `bgpack/view.html`，拖入 `.bgz` 即循环播放（`file://` 可用）。h264 帧包需要支持 `VideoDecoder` 且带 H.264 软解的 Chrome；开源 Chromium（无 H.264）会报 `unsupported-codec`。查看器也接受 `.mp4/.webm` 等原片，走浏览器原生 `<video>` 循环播放并标记「原生 <video> 对照（不走 WebCodecs）」，仅用于画质/清晰度对照。
-2. **页面里用**：`<script type="module" src="bgpack/bg-video.js"></script>` + `<bg-video src="assets/h264/bg.bgz"></bg-video>`，或 `new BgVideo({ src, canvas })`（`bgzloop` 主入口同样导出 `BgVideo` / `BgVideoElement` / `parseBgzH264` / `defineBgVideoTag` / `sniffBgz`；`parseBgz2` 保留为旧名别名）。
-3. **生成**：`python3 bgpack/pack_h264.py input.mp4 -o assets/h264/bg.bgz --height 540 --fps 15`（默认 GOP gop15/crf23；`--all-intra` 为备档），同时产出同目录首帧海报 `<stem>.poster.webp`（如 `assets/h264/bg.poster.webp`）。
+1. **动起来看**：双击 `tools/bgzpack/view.html`，拖入 `.bgz` 即循环播放（`file://` 可用）。h264 帧包需要支持 `VideoDecoder` 且带 H.264 软解的 Chrome；开源 Chromium（无 H.264）会报 `unsupported-codec`。查看器也接受 `.mp4/.webm` 等原片，走浏览器原生 `<video>` 循环播放并标记「原生 <video> 对照（不走 WebCodecs）」，仅用于画质/清晰度对照。
+2. **页面里用**：`<script type="module" src="tools/bgzpack/internal/server/web/bg-video.js"></script>` + `<bg-video src="assets/h264/bg.bgz"></bg-video>`，或 `new BgVideo({ src, canvas })`（`bgzloop` 主入口同样导出 `BgVideo` / `BgVideoElement` / `parseBgzH264` / `defineBgVideoTag` / `sniffBgz`；`parseBgz2` 保留为旧名别名）。
+3. **生成**：`python3 tools/bgzpack/python/pack_h264.py input.mp4 -o assets/h264/bg.bgz --height 540 --fps 15`（默认 GOP gop15/crf23；`--all-intra` 为备档），同时产出同目录首帧海报 `<stem>.poster.webp`（如 `assets/h264/bg.poster.webp`）。
 4. v1 只做循环背景：无音轨、无流式/分片加载、无 seek、无倒放。
 
 ## 为什么不直接用 WebCodecs？什么时候该用 h264 帧包而不是 webp 帧包？
 
-先澄清：**h264 帧包本身就是 WebCodecs 方案**——`VideoDecoder` 在 Worker 解码、`OffscreenCanvas` 贴图、按墙钟取帧。通常说的「直接用 WebCodecs」是早期原型（`research/bench/cases.js` 的 `webcodecs_960_15`）：主线程解码 + 手写 Annex-B 切分 + 循环处 `flush()`，实测 CPU 无优势（0.46 核 / task 4.6%）。把它工程化为生产版 `BgVideo`（搬进 Worker、单解码器不 flush 循环、`decodeQueueSize < 6` 背压、窗口外 `VideoFrame` 即时 `close()`）后，才做到与 webp 帧包 / `<video>` 同档 CPU（见 `docs/BENCHMARK.md` §7）。
+先澄清：**h264 帧包本身就是 WebCodecs 方案**——`VideoDecoder` 在 Worker 解码、`OffscreenCanvas` 贴图、按墙钟取帧。通常说的「直接用 WebCodecs」是早期主线程原型（`webcodecs_960_15`）：主线程解码 + 手写 Annex-B 切分 + 循环处 `flush()`，实测 CPU 无优势（0.46 核 / task 4.6%）。把它工程化为生产版 `BgVideo`（搬进 Worker、单解码器不 flush 循环、`decodeQueueSize < 6` 背压、窗口外 `VideoFrame` 即时 `close()`）后，才做到与 webp 帧包 / `<video>` 同档 CPU（见 `docs/BENCHMARK.md` §7）。
 
 | 场景 | 选择 |
 | --- | --- |
@@ -87,7 +87,7 @@ v2.0 起扩展名统一为 `.bgz`，看前 4 字节 magic 即可区分（不需�
 - **WebCodecs（主线程原型）**：仍是 H.264 软解且需自行解封装，主线程原型 CPU 无优势（0.46 核 / task 4.6%）；其工程化版本即 h264 帧包的 `BgVideo`（见上一条与 `docs/BENCHMARK.md` §7）。
 - **雪碧图**：体积可控，但解码后常驻位图内存巨大（480×270/12fps 都要 ~81 MB）。
 
-详见 `docs/DESIGN.md` 与 `report/index.html`。
+详见 `docs/DESIGN.md`。
 
 ## CSP 环境怎么用？
 
@@ -97,6 +97,6 @@ Worker 由 `blob:` URL 创建，页面 CSP 需允许 `worker-src blob:`；不允
 
 所有终端都是 Chromium 内核也不等于一定能跑 h264 帧包：WebCodecs `VideoDecoder` 需要 Chromium ≥ 94，而且 H.264 解码能力取决于发行版（Google Chrome / 多数 Electron、Android WebView 自带；开源 Chromium、Playwright 自带 Chromium、部分 Linux 发行版构建没有 H.264）。
 
-1. **先探测**：在目标终端打开 `bgpack/probe.html`（离线可双击），它检查版本、`VideoDecoder`、`isConfigSupported('avc1.4D401F'/'avc1.4D4028')`、Worker/OffscreenCanvas、`createImageBitmap`，并可拖入一个 `.bgz` 做真实解码（先 Worker 再主线程），给出「可用 h264 帧包 / 仅主线程 / 请用 webp 帧包」的结论，支持一键复制 JSON 结果。
+1. **先探测**：在目标终端打开 `tools/bgzpack/probe.html`（离线可双击），它检查版本、`VideoDecoder`、`isConfigSupported('avc1.4D401F'/'avc1.4D4028')`、Worker/OffscreenCanvas、`createImageBitmap`，并可拖入一个 `.bgz` 做真实解码（先 Worker 再主线程），给出「可用 h264 帧包 / 仅主线程 / 请用 webp 帧包」的结论，支持一键复制 JSON 结果。
 2. **按结果选**：支持 → 直接用 h264 帧包（`<bg-video>`）；不支持 → 用 webp 帧包（`<bg-loop>` + `.bgz`，WebP 帧包，任何 Chromium 都能解，CPU 同档，体积约为 h264 帧包的 2 倍），或仅显示 `poster` 静态图。
 3. **应用层降级阶梯**：`poster` 静图铺底（L0，零成本）→ `bgvideo:error` 且 `code` 为 `no-webcodecs`/`unsupported-codec` 时换成 `<bg-loop>`（L1，需同时发布 `.bgz` 文件）→ L1 也失败或不需要动效则只留 poster（L2）。`worker-error`/CSP 限制已由组件内部自动回退主线程，不属于降级。

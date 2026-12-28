@@ -3,10 +3,11 @@
 import io, json, os, shutil, struct, subprocess, sys, tempfile, zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path.insert(0, os.path.join(ROOT, "bgpack"))
+PY_DIR = os.path.join(ROOT, "tools", "bgzpack", "python")
+sys.path.insert(0, PY_DIR)
 from unpack import unpack  # noqa: E402
 
-PACK = os.path.join(ROOT, "bgpack", "pack.py")
+PACK = os.path.join(PY_DIR, "pack.py")
 SRC = os.path.join(ROOT, "assets", "src", "demo2.mp4")
 ASSET = os.path.join(ROOT, "assets", "webp", "bg.bgz")
 DEMO2 = os.path.join(ROOT, "assets", "webp", "demo2.bgz")
@@ -120,14 +121,25 @@ def test_determinism():
 
 
 def test_zip_compatibility():
-    zp = os.path.join(ROOT, "research", "assets", "p960_10_q70", "pack.zip")
-    if not os.path.exists(zp):
-        print("  SKIP  pack.zip not present")
-        return
-    man, frames = unpack(zp)
-    assert man["n"] == len(frames) == 129
-    for b in frames:
-        assert_webp(b)
+    # 自包含：由 tracked 资产现场拼一个 STORE zip（含旧版 frames/width/height 清单字段）
+    m, frames = unpack(ASSET)
+    tmp = tempfile.mkdtemp(prefix="bgzzip-")
+    try:
+        zp = os.path.join(tmp, "pack.zip")
+        with zipfile.ZipFile(zp, "w", zipfile.ZIP_STORED) as z:
+            z.writestr("manifest.json", json.dumps({
+                "frames": len(frames), "width": m["w"], "height": m["h"],
+                "fps": m["fps"], "q": m.get("q", 70), "loop": True,
+            }))
+            for i, b in enumerate(frames):
+                z.writestr(f"f{i:04d}.webp", b)
+        man, zf = unpack(zp)
+        assert man["n"] == len(zf) == len(frames)
+        assert (man["w"], man["h"]) == (m["w"], m["h"])
+        for b in zf:
+            assert_webp(b)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def test_color_matrix_option():
@@ -151,7 +163,7 @@ def test_pack_delta_quant_step():
     tmp = tempfile.mkdtemp(prefix="bgzdelta-")
     try:
         out = os.path.join(tmp, "delta.bgz")
-        r = subprocess.run([sys.executable, os.path.join(ROOT, "bgpack", "pack_delta.py"),
+        r = subprocess.run([sys.executable, os.path.join(PY_DIR, "pack_delta.py"),
                             SRC, "-o", out, "--height", "180", "--fps", "5", "--duration", "2",
                             "--quant-step", "3", "--gop", "4", "--no-poster"],
                            capture_output=True, text=True)

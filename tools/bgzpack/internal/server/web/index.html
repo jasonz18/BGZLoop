@@ -37,6 +37,8 @@
   .pill i{width:7px;height:7px;border-radius:50%;background:var(--dim);display:inline-block}
   .pill.ok i{background:var(--accent);box-shadow:0 0 8px rgba(94,234,212,.7)}
   .pill.bad i{background:var(--bad)}
+  a.pill{cursor:pointer;color:var(--accent);transition:border-color .15s,background .15s}
+  a.pill:hover{border-color:rgba(94,234,212,.55);background:rgba(94,234,212,.10)}
 
   .grid{display:grid;grid-template-columns:440px minmax(0,1fr);gap:18px;align-items:start}
   @media (max-width:960px){.grid{grid-template-columns:1fr}}
@@ -190,6 +192,7 @@
     <div class="pills" id="pills">
       <span class="pill" id="pill-ffmpeg"><i></i>ffmpeg …</span>
       <span class="pill" id="pill-cwebp"><i></i>cwebp …</span>
+      <a class="pill" href="/probe" target="_blank" rel="noopener" title="检测目标浏览器的 WebCodecs / H.264 / Worker 能力，可拖入 .bgz 实测解码">终端能力自检 ↗</a>
       <span class="pill"><i style="background:var(--accent2)"></i>127.0.0.1 only</span>
     </div>
   </header>

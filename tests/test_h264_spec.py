@@ -3,7 +3,7 @@
 import json, os, re, shutil, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PACK2 = os.path.join(ROOT, "bgpack", "pack_h264.py")
+PACK2 = os.path.join(ROOT, "tools", "bgzpack", "python", "pack_h264.py")
 SRC = os.path.join(ROOT, "assets", "src", "demo2.mp4")
 ASSETS = [os.path.join(ROOT, "assets", "h264", "bg.bgz"),
           os.path.join(ROOT, "assets", "h264", "demo2.bgz")]

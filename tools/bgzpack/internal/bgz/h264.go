@@ -197,7 +197,7 @@ func fmtG(f float64, prec int) string {
 	return strconv.FormatFloat(f, 'g', prec, 64)
 }
 
-// PackH264 复刻 bgpack/pack_h264.py：ffmpeg(libx264, annex-b) → 按 AU 切 → .bgz + poster。
+// PackH264 复刻 tools/bgzpack/python/pack_h264.py：ffmpeg(libx264, annex-b) → 按 AU 切 → .bgz + poster。
 func PackH264(ctx context.Context, o H264Options) (*H264Summary, error) {
 	t0 := time.Now()
 	rep := func(stage string, frac float64, detail string) {

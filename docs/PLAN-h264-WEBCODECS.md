@@ -1,12 +1,14 @@
 # 实施计划：用 WebCodecs 把背景动效从「媒体管线」搬到「页面可控帧流」
 
 > **历史文档 / 命名说明（v2.0）**：本计划写于改名前，正文中的 BGZ1 = 今 **webp 帧包**（magic `webp`），BGZ2 = 今 **h264 帧包**（magic `h264`）；扩展名已统一为 `.bgz`，`parseBgz2` 现名 `parseBgzH264`（保留别名），poster 统一为 `<stem>.poster.webp`，成品目录 `assets/webp/`、`assets/h264/`。路径类引用已更新，历史称谓未逐一改写。
+>
+> **仓库精简说明**：原调研基准台、候选资产、原始 JSON（原 `research/`）与可行性报告（原 `report/`）已从仓库移除，正文中的数字与结论保留作历史参考。
 
 
 > 状态：P0–P4 已完成（2026-12-25）；`<bg-loop>` 自动委托 BGZ2（可选）未做，见 §7 P4
 > 目标仓库：`BGZLoop`（当前版本 bgzloop 1.1.0）
-> 相关文件：`docs/DESIGN.md`、`docs/BENCHMARK.md`、`docs/SPEC-webp.md`、`docs/FAQ.md`、`src/core/bg-loop.ts`、`bgpack/pack.py`、`research/bench/cases.js`
-> 验证记录：`research/plan/h264-size-matrix.md`（P0 能力探测、P1 体积/画质/CPU/确定性/循环语义实测）
+> 相关文件：`docs/DESIGN.md`、`docs/BENCHMARK.md`、`docs/SPEC-webp.md`、`docs/FAQ.md`、`src/core/bg-loop.ts`、`tools/bgzpack/python/pack.py`
+> 验证记录：原 P1 调研矩阵记录与原始数据已随调研目录移除，结论见 `docs/BENCHMARK.md` §7。
 
 ---
 
@@ -20,7 +22,7 @@
 
 ## 1. 现状与已知数据（不要重复验证，直接引用）
 
-测试台：macOS / i5-1038NG7 / Chrome 150 headless `--disable-gpu` / 1920×1080 DPR=1 / 素材 1920×1080 30fps 12.93s。**空页底噪 0.168 核**。下表**统一取自 `research/bench/merged.json`**（同一批次，与 `docs/BENCHMARK.md` §5 大部分行一致）；`n` 为交错轮数，未标注者 `n=1`。
+测试台：macOS / i5-1038NG7 / Chrome 150 headless `--disable-gpu` / 1920×1080 DPR=1 / 素材 1920×1080 30fps 12.93s。**空页底噪 0.168 核**。下表为历史基准合并数据（原始 JSON 已移除，与 `docs/BENCHMARK.md` §5 大部分行一致）；`n` 为交错轮数，未标注者 `n=1`。
 
 | 方案 | 体积 | 整机 CPU | 主线程任务占比 | n |
 |---|---|---|---|---|
@@ -34,11 +36,11 @@
 | BGZ 960×540 10fps（Worker+viewport，推荐档 `pack_960_10`） | 5.1 MB | 0.403 核 | 3.72% | 1 |
 | APNG 960×540 15fps | 110.3 MB | 0.579 核 | 1.09% | 1 |
 
-> **批次差异警告**：早期 `research/bench/summary.json` 的 `merged` 段给出 `video_960_15` 0.447、`pack_960_15_vp` 0.485 / **21.05%**（实为主线程+视口，对应现 `pack_960_15_main_vp`）、`pack_960_10` 0.39 / 2.99%；`docs/BENCHMARK.md` §5 另有 0.61、0.47/1.2%、0.39/1.2% 等数字。三份数据不同批次，禁止跨文件拼表。实施 P4 前须用同一版 `bench.mjs` 重跑全部对照基线，§6.3 阈值以重测基线为准。
+> **批次差异警告**：早期批次汇总给出 `video_960_15` 0.447、`pack_960_15_vp` 0.485 / **21.05%**（实为主线程+视口，对应现 `pack_960_15_main_vp`）、`pack_960_10` 0.39 / 2.99%；`docs/BENCHMARK.md` §5 另有 0.61、0.47/1.2%、0.39/1.2% 等数字。三份数据不同批次，禁止跨文件拼表；实施 P4 前须用同一版基准台重跑全部对照基线，§6.3 阈值以重测基线为准。
 
 关键结论：
 - 同规格下视频解码并不比 BGZ 贵（0.572 vs 0.564）；BGZ 10fps 的 0.403 主要来自降规格而非解码器优势。
-- 现有 `webcodecs_960_15` 原型**在主线程**用 rAF 解码+绘制（见 `research/bench/cases.js:109-197`），`optimizeForLatency:true`、ahead=8、循环时 `flush()` 重建；其 0.460 核 / 4.59% 是主线程路径的实测值，搬进 Worker 后应下降（见 `research/plan/h264-size-matrix.md` 的 CPU 实测）。
+- 现有 `webcodecs_960_15` 原型**在主线程**用 rAF 解码+绘制，`optimizeForLatency:true`、ahead=8、循环时 `flush()` 重建；其 0.460 核 / 4.59% 是主线程路径的实测值，搬进 Worker 后应下降（P1 实测结论见 `docs/BENCHMARK.md` §7）。
 - 原型的循环空洞来自 `flush().then(() => { ... tBase = performance.now(); })` 等待期间 rAF 继续运行但没有帧可画；**并非 IDR 必须 flush**。实测 Chrome 150 下不 flush、直接重喂 0 号 IDR 可连续无缝循环（见 §4.3）。
 
 ---
@@ -48,7 +50,7 @@
 | 路线 | 是否脱离媒体时钟 | 预期体积 | 预期 CPU | 结论 |
 |---|---|---|---|---|
 | **A. `VideoDecoder` + Worker + OffscreenCanvas（GOP H.264）** | 是 | 实测 3.90 MB（15fps）/ 3.56 MB（10fps） | 5 轮中位数 0.380 / 0.328 核，task 1.13% / 1.11% | **主方案（P1 已选定）** |
-| **B. 同上但 All-Intra（`-g 1 -bf 0`）** | 是，且随机访问/循环最简 | 实测 7.70 MB @crf23 / 4.54 MB @crf28 | 待测 | 体积与画质双劣于 A，降为备档；见 `h264-size-matrix.md` |
+| **B. 同上但 All-Intra（`-g 1 -bf 0`）** | 是，且随机访问/循环最简 | 实测 7.70 MB @crf23 / 4.54 MB @crf28 | 待测 | 体积与画质双劣于 A，降为备档；见 `docs/BENCHMARK.md` §7 |
 | C. `<video muted>` + `requestVideoFrameCallback` + `drawImage` | 否，仍在媒体管线 | 3.4 MB | 0.45–0.50 | 不做。只改呈现不改解码，时钟问题照旧 |
 | D. `captureStream()` / `MediaStreamTrackProcessor` | 否，且多一次拷贝 | 3.4 MB | 更高 | 不做，headless 下不稳定 |
 | BGZ（现状） | 是 | 7.9 MB / 5.1 MB | 0.564（15fps）/ 0.336（10fps，同批次） | 保留为 fallback 与对照组 |
@@ -100,7 +102,7 @@
 
 **前向兼容**：解析器忽略未知字段；`v != 2` 报错。
 
-### 3.3 编码命令（写入 `bgpack/pack.py` 或新脚本 `bgpack/pack_video.py`）
+### 3.3 编码命令（写入 `tools/bgzpack/python/pack.py` 或新脚本 `tools/bgzpack/python/pack_video.py`）
 
 共同参数：`-an -pix_fmt yuv420p -profile:v main -bf 0`（无 B 帧，PTS==DTS，`optimizeForLatency` 下不重排）、必须带 AUD 以便切分访问单元。
 
@@ -114,9 +116,9 @@ ffmpeg -v error -y -ss 0 -i in.mp4 -t 13.0 -an \
   -f h264 out.h264
 ```
 - All-Intra（路线 B）：把 GOP 参数换成 `-g 1 -keyint_min 1 -sc_threshold 0 -x264-params "aud=1:keyint=1:min-keyint=1:scenecut=0"`。
-- 参数顺序与 `bgpack/pack.py:87` 保持一致：`-ss` 前置、`-i <input>`、`-t <duration>` 在 `-i` 之后、`-vf fps=...` 之前；帧数用 `-t` / `-frames:v` 锁定。实测 `-ss 0 -i assets/bg.mp4 -t 13.0 -vf fps=15,scale=960:540` 稳定产出 194 帧（与 `research/assets/video/v960_15_annexb.h264` 的 194 AU 一致）。
+- 参数顺序与 `tools/bgzpack/python/pack.py:87` 保持一致：`-ss` 前置、`-i <input>`、`-t <duration>` 在 `-i` 之后、`-vf fps=...` 之前；帧数用 `-t` / `-frames:v` 锁定。实测 `-ss 0 -i assets/bg.mp4 -t 13.0 -vf fps=15,scale=960:540` 稳定产出 194 帧（与 P1 原型的 194 AU 一致）。
 
-### 3.4 pack 的处理步骤（新增 `bgpack/pack_h264.py`，产出 `.bgz`）
+### 3.4 pack 的处理步骤（新增 `tools/bgzpack/python/pack_h264.py`，产出 `.bgz`）
 
 1. 跑上面的 ffmpeg 得到 Annex-B 字节流 `out.h264`。
 2. 切分访问单元：扫描 `00 00 01` / `00 00 00 01` 起始码，每个 NAL 头 `& 0x1F` 为类型；**以 AUD（type 9）为访问单元起点**（x264 `aud=1` 保证存在；若无 AUD，回退起点为「type **7(SPS)** 或 5/1 且前一 NAL 非 VCL」，避免把 IDR 前的 SPS/PPS/SEI 划进上一个 AU；更稳妥是直接报错要求 `aud=1` 重打包）。
@@ -125,7 +127,7 @@ ffmpeg -v error -y -ss 0 -i in.mp4 -t 13.0 -an \
 5. 确定性：`-fflags +bitexact -threads 4`（或 1）固定后，重复转换应字节一致；如仍不稳定，测试放宽为「manifest + 偏移表 + 每 AU 长度」一致，需在文档注明。
 6. 打印 JSON 统计，风格对齐 `pack.py` 末尾（bytes、kb、frames、avg_au_bytes）。
 
-**注意**：`.bgz` 也是自定义容器，不是 MP4，不能直接拖进播放器；需要一个 `viewer` 或复用现有 `bgpack/view.html`（P4 可选）。
+**注意**：`.bgz` 也是自定义容器，不是 MP4，不能直接拖进播放器；需要一个 `viewer` 或复用现有 `tools/bgzpack/view.html`（P4 可选）。
 
 ---
 
@@ -134,7 +136,7 @@ ffmpeg -v error -y -ss 0 -i in.mp4 -t 13.0 -an \
 ### 4.1 文件与导出（最小侵入，不动 BGZ1 路径）
 
 - 新增 `src/core/bg-video.ts`：`parseBgz2()`、Worker 函数 `bgVideoWorker()`（**必须自包含**：`createObjectURL(new Blob(['(', fn.toString(), ')()']))` 注入，不能引用外部模块变量/import，这是现有 `bgLoopWorker` 的约束）、`class BgVideo`、`class BgVideoElement extends HTMLElement`（tag `<bg-video>`）、类型 `BgVideoManifest`、`BgVideoStats`（字段与 `BgLoopStats` 一致：`drawn, missed, resets, decodeMs, decodeCount`）。
-- `src/core/bg-video.ts` 导出 `BgVideo`、`BgVideoElement`、`parseBgz2`、`defineBgVideoTag`；在 `src/plugin.ts` 重导出后由 `src/index.ts` 追加导出（现 `src/index.ts:1-8` 全部从 `./plugin.js` 重导出，`defineBgLoopTag` 定义在 `src/plugin.ts:7`）；`package.json` 的 `exports`/`files` 补 `./bgpack/bg-video.js`；`scripts/build.mjs` 增加一个 job 产出 `bgpack/bg-video.js`（与 `bgpack/bg-loop.js` 同款 banner）。
+- `src/core/bg-video.ts` 导出 `BgVideo`、`BgVideoElement`、`parseBgz2`、`defineBgVideoTag`；在 `src/plugin.ts` 重导出后由 `src/index.ts` 追加导出（现 `src/index.ts:1-8` 全部从 `./plugin.js` 重导出，`defineBgLoopTag` 定义在 `src/plugin.ts:7`）；`package.json` 的 `exports`/`files` 补 `./tools/bgzpack/internal/server/web/bg-video.js`；`scripts/build.mjs` 增加一个 job 产出 `tools/bgzpack/internal/server/web/bg-video.js`（与 `tools/bgzpack/internal/server/web/bg-loop.js` 同款 banner）。
 - 不把 VideoDecoder 逻辑塞进 `bg-loop.ts`（BGZ1 保持零编解码器依赖）。若后续要 `<bg-loop>` 自动路由 BGZ2：在 `parseBgz` 检查 magic 后转发即可，列为 P4 可选。
 - 组件 props/方法对齐 `BgLoopView`（`src`、`paused`、`speed`、`ahead`、`backing`、`maxFps`、`poster`、`background`、`onReady/onError/onDecodeError`），方便直接替换。
 
@@ -188,7 +190,7 @@ frames.set(idx, frame);
 - 首次启动或 `reset` 时从最近的关键帧（`Math.floor(idx/gop)*gop`）开始连续喂；之后 `fed` 全局单调递增、**连续跨 GOP 推进**，无需每次回到关键帧重喂（那会导致重复喂帧与 timestamp 倒退）。
 - `output` 里 `idx < targetIdx - 1` 的帧立刻 `close()` 丢弃（它只是为解后面的帧服务的参考）。
 - 解码缓冲上限：`frames` 里最多保留 `ahead + 2` 个 `VideoFrame`，超出就把最旧的 `close()`——`VideoFrame` 持有解码器输出槽位，不释放会导致 `decode()` 永久挂起（常见坑）。
-- **循环无需 flush、无需双解码器**：0 号是 IDR，自带参考帧重置；`fed` 进入下一轮后直接按 `i = fed % n` 取 AU 并以 `isKey(i)` 标 `type:'key'` 喂入即可。Chrome 150 实测：完整 194 帧后不 flush 直接接下一轮 10 帧，共输出 204 帧、0 error / 0 throw；timestamp 回绕或全局递增均通过。`flush()` 仅用于 `destroy` 前收尾或显式 seek。原原型（`cases.js:177-182`）的循环空洞源于 `flush().then()` 等待期间 rAF 继续跑却无帧可画，不是 IDR 的固有代价。
+- **循环无需 flush、无需双解码器**：0 号是 IDR，自带参考帧重置；`fed` 进入下一轮后直接按 `i = fed % n` 取 AU 并以 `isKey(i)` 标 `type:'key'` 喂入即可。Chrome 150 实测：完整 194 帧后不 flush 直接接下一轮 10 帧，共输出 204 帧、0 error / 0 throw；timestamp 回绕或全局递增均通过。`flush()` 仅用于 `destroy` 前收尾或显式 seek。原主线程原型的循环空洞源于 `flush().then()` 等待期间 rAF 继续跑却无帧可画，不是 IDR 的固有代价。
 
 **绘制**：与 `bg-loop.ts` 的 `draw()` 相同（`src/core/bg-loop.ts:382` / `:1007`；`backing=viewport` 时 canvas 缓冲区 = 视口像素，source→viewport 放大由 `drawImage` 完成，`imageSmoothingQuality='low'`）；每帧画完 `frame.close()` 并 `frames.delete(idx)`；`idx === lastDrawnIdx` 跳过不重绘。墙钟取帧公式沿用 BGZ1：`t = (now - t0) * speed`，`idx = floor((t mod (n*1000/fps)) / (1000/fps))`，暂停/恢复直接按当前 `t` 定位不追帧；`resets++` 规则同 BGZ1（索引距离 > ahead+2）。
 
@@ -206,37 +208,31 @@ frames.set(idx, frame);
 |---|---|---|
 | `docs/PLAN-h264-WEBCODECS.md` | 本文件 | ✅ 已修订 |
 | `docs/SPEC-h264.md` | 新增：§3 内容整理成正式规范（含校验清单） | ✅ 已完成 |
-| `bgpack/pack_h264.py` | 新增：mp4 → `.bgz` + poster（含 AU 切分、SPS 解析 codec string、确定性 flags） | ✅ 已完成 |
+| `tools/bgzpack/python/pack_h264.py` | 新增：mp4 → `.bgz` + poster（含 AU 切分、SPS 解析 codec string、确定性 flags） | ✅ 已完成 |
 | `src/core/bg-video.ts` | 新增：`parseBgz2` / `bgVideoWorker` / `BgVideo` / `<bg-video>` | ✅ 已完成（含主线程降级、`<bg-video>` 元素） |
-| `src/index.ts`、`src/plugin.ts`、`scripts/build.mjs`、`package.json` | 导出与构建 job（`bgpack/bg-video.js`、`view-video.html`、`./bgpack/bg-video.js` exports/files） | ✅ 已完成 |
-| `research/bench/cases.js`、`research/bench/bench.mjs` | 新增 3 个用例（`wcw_960_15` / `wcw_960_10` / `wcai_960_15`）、`.bgz` MIME、`--seam` 接缝采样（`drawSeam`：draw 间隔 / 跨轮接缝 / >1 帧停顿计数） | ✅ 已完成 |
+| `src/index.ts`、`src/plugin.ts`、`scripts/build.mjs`、`package.json` | 导出与构建 job（`tools/bgzpack/internal/server/web/bg-video.js`、`view-video.html`、`./tools/bgzpack/internal/server/web/bg-video.js` exports/files） | ✅ 已完成 |
+| 原基准台 `cases.js`、`bench.mjs`（已移除） | 新增 3 个用例（`wcw_960_15` / `wcw_960_10` / `wcai_960_15`）、`.bgz` MIME、`--seam` 接缝采样（`drawSeam`：draw 间隔 / 跨轮接缝 / >1 帧停顿计数） | ✅ 已完成 |
 | `tests/test_h264_spec.py` | 新增：容器/AU 校验、codec 解析、确定性 | ✅ 已完成（6 用例全绿，已接入 `tests/run_all.sh`） |
 | `tests/test_bgvideo.mjs` | 新增：E2E（查看器、播放、暂停恢复、resize、换 backing、循环两轮无 error、缺失 codec 时 error、损坏流 decode-error、`<bg-video>` 元素） | ✅ 已完成（已接入 `tests/run_all.sh` 第 5 步） |
-| `research/gen_assets.py` | 新增 `bgz2` 子命令：生成 `research/assets/h264/{wcw_960_15,wcw_960_10,wcai_960_15}.bgz` 与 `info.json`（目录在 `.gitignore` 内，可重建；成品 `assets/*.bgz` 由 P2 直接产出） | ✅ 已完成 |
+| 原资产生成脚本 `gen_assets.py`（已移除） | 新增 `bgz2` 子命令：生成 h264 基准帧包（3.90 / 3.56 / 7.70 MB）与 `info.json`（可重建；成品 `assets/*.bgz` 由 P2 直接产出） | ✅ 已完成 |
 | `docs/BENCHMARK.md`、`README.md`、`docs/FAQ.md` | 只写实测结论，不写预期值 | ✅ 已完成（BENCHMARK §7 实测表 + FAQ 选型条目 + README BGZ1/BGZ2 对比） |
 
 ---
 
 ## 6. 基准与验收
 
-### 6.1 新增 bench 用例（`research/bench/cases.js`）
+### 6.1 新增 bench 用例（基准台，已移除）
 
 复用现有 `BgVideo` 与 PNG/视频资产，加：
 - `wcw_960_15`：BGZ2 GOP（gop=15, crf=23）Worker+viewport，960×540 15fps
 - `wcai_960_15`：BGZ2 All-Intra，同规格
 - `wcw_960_10`：GOP，960×540 10fps（与 BGZ 推荐档同批次 0.336 核直接对齐）
 
-P1 已用临时 Worker+OffscreenCanvas 页完成同批次 CPU 实测（含 `blank`、`video_960_15`、`pack_960_10` 对照），见 `research/plan/h264-size-matrix.md` §3；正式用例仍按上述清单接入 `cases.js`。`bench.mjs` 的 MIME 表按需补 `.bgz: 'application/octet-stream'`。
+P1 已用临时 Worker+OffscreenCanvas 页完成同批次 CPU 实测（含 `blank`、`video_960_15`、`pack_960_10` 对照），结论见 `docs/BENCHMARK.md` §7；正式用例按上述清单接入原基准台。
 
-### 6.2 命令（沿用 `docs/BENCHMARK.md` §4）
+### 6.2 命令（历史存档）
 
-```bash
-CASES="blank,video_960_15,pack_960_15,pack_960_10,wcw_960_15,wcw_960_10,wcai_960_15"
-for r in 1 2 3; do
-  SH=$(python3 -c "import random; c='$CASES'.split(','); random.seed($r*7); random.shuffle(c); print(','.join(c))")
-  node research/bench/bench.mjs --cases "$SH" --out bgz2.json --append --sec 10 --settle 2.5
-done
-```
+原基准台与数据已移除；当时使用 3 轮随机交错运行 `wcw_960_15` / `wcw_960_10` / `wcai_960_15` 与对照用例，结果见 `docs/BENCHMARK.md` §7。
 
 ### 6.3 验收阈值（相对同批次重测基线）
 
@@ -246,13 +242,13 @@ done
 |---|---|
 | 整机 CPU @960×540/15fps（Worker+viewport） | ≤ 同批次 `pack_960_15` 且 ≤ **0.45 核** |
 | 整机 CPU @960×540/10fps | ≤ 同批次 `pack_960_10` 且 ≤ **0.36 核** |
-| renderer task 占比 | < **2%**；若同批次 `pack_960_15` 基线本身在 ~4%（见 `merged.json` 的 4.05%），改为「≤ 同批次基线 × 0.7」 |
+| renderer task 占比 | < **2%**；若同批次 `pack_960_15` 基线本身在 ~4%（历史批次 4.05%），改为「≤ 同批次基线 × 0.7」 |
 | rAF p95 / 长帧 | ≤ 17 ms / 无 >50 ms 长帧 |
 | `missed` | 3 轮 10s 窗口内 0；`resets` 0（循环两轮以上） |
 | 体积 | GOP crf23 ≤ **4.5 MB**（实测 3.90 MB ✓）；All-Intra 仅当体积 ≤6 MB **且** SSIM/PSNR 不低于 GOP 时可选（实测 crf28 4.54 MB 但 SSIM 0.9385 < 0.9798，已排除） |
-| 循环接缝 | 连续 3 轮无 >1 帧黑/停顿；P4 已在 `cases.js` 实现 `--seam` 绘制间隔/跨轮接缝采集（`drawSeam`），42s 接缝实测见 `docs/BENCHMARK.md` §7.5 |
+| 循环接缝 | 连续 3 轮无 >1 帧黑/停顿；P4 已实现 `--seam` 绘制间隔/跨轮接缝采集（`drawSeam`），42s 接缝实测见 `docs/BENCHMARK.md` §7.5 |
 
-P1 临时 Worker 5 轮交错实测已满足 CPU / task / 体积 / rAF / missed / resets 各项（15fps 中位数 0.380 核 / 1.13%、10fps 0.328 核 / 1.11%，见 `research/plan/h264-size-matrix.md` §3.1）；细差判定需 5 轮、阈值验收 3 轮即可。**P4 已用生产版 `BgVideo` 复测（3 批 × 3 轮，`docs/BENCHMARK.md` §7）并补齐接缝日志：15fps 0.397 核 / task 1.19%、10fps 0.335 核 / task 1.09%，接缝无停顿，阈值全部满足。**
+P1 临时 Worker 5 轮交错实测已满足 CPU / task / 体积 / rAF / missed / resets 各项（15fps 中位数 0.380 核 / 1.13%、10fps 0.328 核 / 1.11%，见 `docs/BENCHMARK.md` §7）；细差判定需 5 轮、阈值验收 3 轮即可。**P4 已用生产版 `BgVideo` 复测（3 批 × 3 轮，`docs/BENCHMARK.md` §7）并补齐接缝日志：15fps 0.397 核 / task 1.19%、10fps 0.335 核 / task 1.09%，接缝无停顿，阈值全部满足。**
 
 任一条不达：先调 crf/gop；仍不达则结论写「BGZ 更优」，保留本文件作记录。
 
@@ -261,7 +257,7 @@ P1 临时 Worker 5 轮交错实测已满足 CPU / task / 体积 / rAF / missed /
 ## 7. 阶段任务（按顺序做，每阶段可独立验证）
 
 ### P0 能力探测（15 分钟）— 本机已通过，目标镜像待跑
-本机 Chrome 150.0.7871.125 headless `--disable-gpu` 实测：main + Worker 均 `VideoDecoder` 可用，`avc1.4D401F` 等 4 个 codec 全 `supported=true`，Annex-B 无 `description` 解码 + `OffscreenCanvas.drawImage` 成功（见 `research/plan/h264-size-matrix.md`）。**仍需在目标 Robot 镜像 Chrome 里跑同一探测**。
+本机 Chrome 150.0.7871.125 headless `--disable-gpu` 实测：main + Worker 均 `VideoDecoder` 可用，`avc1.4D401F` 等 4 个 codec 全 `supported=true`，Annex-B 无 `description` 解码 + `OffscreenCanvas.drawImage` 成功。**仍需在目标 Robot 镜像 Chrome 里跑同一探测**。
 ```js
 // 临时 HTML 或 node + puppeteer/playwright 打开页面后 evaluate
 (async () => {
@@ -272,31 +268,31 @@ P1 临时 Worker 5 轮交错实测已满足 CPU / task / 体积 / rAF / missed /
 ```
 - `true` → 继续。`false` 或报错 → 试 `avc1.42E01F`（baseline）、`av01.0.05M.08`（AV1，体积更小但 dav1d 软解 CPU 更高，需重测）；都失败则**终止计划**并在 `docs/FAQ.md` 记录「目标镜像无 H.264 软解」。
 
-### P1 体积-画质-CPU 对照 — 已完成，见 `research/plan/h264-size-matrix.md`
+### P1 体积-画质-CPU 对照 — 已完成，结论见 `docs/BENCHMARK.md` §7
 1. ✅ 按 §3.3 生成 4 个码流，均为 194 AU / 194 帧。
 2. ✅ 字节数、SPS→codec string、AUD/key 分布、`ffmpeg -i x.h264 -f null -` 独立解码、`+bitexact` 确定性全部通过。
 3. ✅ Worker+OffscreenCanvas 实测 CPU 与画质 SSIM 见矩阵文档。
 4. ✅ 选定默认档：**GOP crf23 / gop15**（3.90 MB，SSIM 0.9798）；All-Intra 降为备档。**此步已过关，进入 P2。**
 
-### P2 打包器 `bgpack/pack_h264.py` — ✅ 已完成（2026-12-25）
+### P2 打包器 `tools/bgzpack/python/pack_h264.py` — ✅ 已完成（2026-12-25）
 - ✅ 按 §3.1–§3.4 实现；CLI 对齐 `pack.py`（`--height` `--fps` `--crf` `--gop` `--all-intra` `--start` `--duration` `--no-poster`，另增 `--width` `--preset` `--threads` `--poster-quality` `--keep-h264`），同时生成 `<stem>.bgz.poster.webp`。
 - ✅ 产出 `assets/demo2/demo2.bgz`（963,337 B / 299 帧 / 20 key）与 `assets/bg.bgz`（3,904,007 B / 194 帧 / 13 key），codec 均 `avc1.4D401F`；配套 `assets/bg.bgz.poster.webp`、`assets/demo2/demo2.bgz.poster.webp`（BGZ1 同名 poster 未被改动）。
-- ✅ 自检 `python3 bgpack/pack_h264.py assets/demo2/demo2.mp4 -o /tmp/x.bgz --height 540 --fps 15` 输出 963,337 B / 299 帧 / `avc1.4D401F`。
+- ✅ 自检 `python3 tools/bgzpack/python/pack_h264.py assets/demo2/demo2.mp4 -o /tmp/x.bgz --height 540 --fps 15` 输出 963,337 B / 299 帧 / `avc1.4D401F`。
 - ✅ `tests/test_h264_spec.py` 6 用例全绿（资产校验、roundtrip+poster、确定性、All-Intra、残 GOP 尾、奇数尺寸拒绝），并已接入 `tests/run_all.sh`；正式规范见 `docs/SPEC-h264.md`。
 
 ### P3 播放器 `src/core/bg-video.ts` — ✅ 已完成（2026-12-25）
 - ✅ 单一引擎 `videoCore(env)`：Worker 注入 `'(' + bgVideoWorker + ')(' + videoCore + ')'`，主线程降级直接复用同一引擎（`worker:false` 或 Worker/Offscreen 不可用）。
 - ✅ GOP 模式（默认档）与 All-Intra 共用同一循环：`fed` 全局单调、`outSeq % n` 回算、`decodeQueueSize < 6` 背压 + `ondequeue` 续喂、窗口 `[focus, focus+ahead+2)`、`VideoFrame` 即时 `close()`（保留 `lastFrame` 供 resize 重绘）、循环不 flush 不建双解码器；仅丢帧距离 > `ahead+2` 时 `reset + configure` 从最近关键帧重建。
 - ✅ `BgVideo` 控制面与 `BgLoop` 一致（`ready/start/pause/resume/setSpeed/resize/resetStats/getStats/destroy`、`worker-fallback`、`decode-error`）；错误码 `no-webcodecs` / `unsupported-codec` / `init-failed` / `worker-error`；`<bg-video>` 事件 `bgvideo:ready` / `bgvideo:error` / `bgvideo:decode-error`。
-- ✅ `bgpack/view-video.html`（`bgpack/build_view.py` 生成，`file://` 可拖放自测）；`tests/test_bgvideo.mjs` 全绿并接入 `tests/run_all.sh`。
+- ✅ `tools/bgzpack/view-video.html`（`tools/bgzpack/scripts/build_view.py` 生成，`file://` 可拖放自测）；`tests/test_bgvideo.mjs` 全绿并接入 `tests/run_all.sh`。
 - ✅ 边界用例实测：`paused` 启动仅画首帧→`resume` 续播；`speed=2`；`resize` 后 640×360 且立即重绘；`backing=source` 960×540；`destroy()` 后重建；损坏 AU 触发 `decode-error`（message=`Decoding error.`，code=`EncodingError`）页面不崩；缺 `VideoDecoder` 与非法 codec 分别得到 `no-webcodecs`/`unsupported-codec`。
 - ✅ 生产版 `BgVideo` 循环两轮实测（Chrome 150 headless `--disable-gpu`，`speed=2` 13.8s）：`drawn=407~414`（≥ 2n=388）、`missed=0`、`resets=0`、`error=0`。
 
 ### P4 集成、测试、文档 — ✅ 已完成（2026-12-25）
 - ✅ `npm run typecheck && npm run build && npm test` 6 步全绿；`tests/test_bgvideo.mjs` 已接入 `tests/run_all.sh`。
-- ✅ 基准接线：`research/bench/cases.js` 新增 `wcw_960_15` / `wcw_960_10` / `wcai_960_15`（生产版 `BgVideo`，Worker+viewport）；`bench.mjs` 补 `.bgz` MIME 与 `--seam`；`research/gen_assets.py bgz2` 生成 `research/assets/h264/*.bgz`（3.90 / 3.56 / 7.70 MB，194 / 129 / 194 AU），目录在 `.gitignore` 内可重建。
-- ✅ 基准执行：因主机后台负载高（load avg 8.8–23.3，Chrome 17 进程 + 2 个 Vite dev server），共跑 **3 批 × 3 轮**随机交错（`research/bench/bgz2.json`、`bgz2-confirm.json`、`bgz2-confirm2.json`）并按批做同轮配对差；数字与判定见 `docs/BENCHMARK.md` §7。要点：15fps 合并中位 **0.397 核 / task 1.19%**（9 轮），10fps **0.335 核 / task 1.09%**（9 轮），All-Intra 0.419 核（6 轮）；与 `pack_960_15` 配对差 −0.014、与 `pack_960_10` +0.006（均噪声内持平）；与 `<video>` −0.032；30 次测量 `missed=0/resets=0/long50=0`。
-- ✅ 接缝采集（`--seam`，42s ≈ 3.2 轮，`research/bench/bgz2-seam.json`）：3 用例各 3 次跨轮，接缝间隔 70.3/72.0/69.8ms、85.6/96.0/98.1ms、70.0/62.6/70.4ms（与正常帧同档，无 >1 帧停顿）；全程偶发 2–3 次 >1.5 帧长间隔（max 142.8–219.2ms）不落在接缝且 `missed=0`，归因主机负载。
+- ✅ 基准接线：原基准台新增 `wcw_960_15` / `wcw_960_10` / `wcai_960_15`（生产版 `BgVideo`，Worker+viewport），补齐 `.bgz` MIME 与 `--seam`，并由 `gen_assets.py bgz2` 生成 h264 基准帧包（3.90 / 3.56 / 7.70 MB，194 / 129 / 194 AU）；相关脚本与数据已随调研目录移除。
+- ✅ 基准执行：因主机后台负载高（load avg 8.8–23.3，Chrome 17 进程 + 2 个 Vite dev server），共跑 **3 批 × 3 轮**随机交错（原始 JSON 已移除）并按批做同轮配对差；数字与判定见 `docs/BENCHMARK.md` §7。要点：15fps 合并中位 **0.397 核 / task 1.19%**（9 轮），10fps **0.335 核 / task 1.09%**（9 轮），All-Intra 0.419 核（6 轮）；与 `pack_960_15` 配对差 −0.014、与 `pack_960_10` +0.006（均噪声内持平）；与 `<video>` −0.032；30 次测量 `missed=0/resets=0/long50=0`。
+- ✅ 接缝采集（`--seam`，42s ≈ 3.2 轮，原始 JSON 已移除）：3 用例各 3 次跨轮，接缝间隔 70.3/72.0/69.8ms、85.6/96.0/98.1ms、70.0/62.6/70.4ms（与正常帧同档，无 >1 帧停顿）；全程偶发 2–3 次 >1.5 帧长间隔（max 142.8–219.2ms）不落在接缝且 `missed=0`，归因主机负载。
 - ✅ 文档：`docs/BENCHMARK.md` §7（资产/CPU/配对差/§6.3 验收/7.5 接缝/结论）、`docs/FAQ.md`（`.bgz` 怎么看、为什么不直接用 WebCodecs、BGZ1 vs BGZ2 选型）、`README.md`（BGZ2 快速开始、导出、对比表、目录）。
 - ✅ 结论：默认档 **GOP gop15/crf23 15fps**；同 CPU 档下体积较 BGZ1 −50.3%（15fps）/ −29.9%（10fps）；All-Intra 排除；生产版相对 P1 临时原型（0.380/0.328）无可测额外开销。§6.3 阈值全部满足（15fps 批 1 高负载下曾 0.483 超 0.45，需以同批基线判读）。
 - ⬜ 未做（可选/范围外）：`<bg-loop>` 检测 `BGZ2` magic 自动委托 `BgVideo`（会改动 BGZ1 路径，保持零编解码依赖故不做）；Vue/React 的 `BgVideo` 包装组件（仅核心 + 原生元素）；目标 Robot 镜像 P0 探测（需在目标容器跑 §7.0）。
@@ -329,9 +325,9 @@ P1 临时 Worker 5 轮交错实测已满足 CPU / task / 体积 / rAF / missed /
 
 ## 10. 关键参考位置
 
-- 现有 BGZ 基准与结论：`docs/BENCHMARK.md` §5；原始数 `research/bench/summary.json`
+- 现有 BGZ 基准与结论：`docs/BENCHMARK.md` §5（原始数据已移除）
 - BGZ 播放语义（照抄的对象）：`docs/SPEC-webp.md` §5；实现 `src/core/bg-loop.ts` 的 `bgLoopWorker`（环形缓冲 / 墙钟取帧 / 丢帧 / `bgLoopWorker` 注入方式 / `draw()`）
-- 可复用的 WebCodecs 原型：`research/bench/cases.js:109-197`（Annex-B 切分、key 判定、`EncodedVideoChunk` 喂入、flush 循环）
-- 对网页加入基准用例的方法：`research/bench/bench.mjs`、`docs/BENCHMARK.md` §4
-- 打包器起点：`bgpack/pack.py`（参数风格、poster、统计 JSON、确定性写法）
+- 可复用的 WebCodecs 原型：原 `webcodecs_960_15` 主线程原型（已随基准台移除；思路为 Annex-B 切分、key 判定、`EncodedVideoChunk` 喂入、flush 循环）
+- 对网页加入基准用例的方法：原基准台 `bench.mjs`（已移除）
+- 打包器起点：`tools/bgzpack/python/pack.py`（参数风格、poster、统计 JSON、确定性写法）
 - 测试入口：`tests/run_all.sh`、`tests/test_spec.py`、`tests/test_demo.mjs`

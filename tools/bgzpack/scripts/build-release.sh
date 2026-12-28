@@ -52,6 +52,8 @@ BGZLoop Converter (bgzpack ${VERSION}) — ${os}_${arch}
      ./bgzpack${ext} convert input.mp4 -o bg.bgz --height 540 --fps 15
      ./bgzpack${ext} convert input.mp4 -o bg.bgz --codec webp --height 540 --fps 10
      ./bgzpack${ext} inspect bg.bgz
+     ./bgzpack${ext} unpack assets/webp/bg.bgz -o out/frames
+     ./bgzpack${ext} view assets/h264/bg.bgz     # 独立查看器（拖放播放 webp/h264/原片）
      ./bgzpack${ext} doctor
 
 依赖 ffmpeg / ffprobe（H.264 帧包必需）；WebP 帧包与 poster 还需要 cwebp。

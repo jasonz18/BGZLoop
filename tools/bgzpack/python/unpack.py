@@ -17,7 +17,7 @@ def unpack(path):
     with open(path, "rb") as fh:
         buf = fh.read()
     if buf[:4] not in (b"webp", b"BGZ1"):  # "BGZ1" 为旧版 magic，只读兼容
-        # 兼容 research/ 里的 STORE zip 包
+        # 兼容 STORE zip 包
         if buf[:2] == b"PK":
             return unpack_zip(path, buf)
         if buf[:4] in (b"h264", b"BGZ2"):

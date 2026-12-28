@@ -7,7 +7,7 @@
 //	bgzpack doctor
 //	bgzpack ui [--port 17863] [--no-open]
 //
-// 与 bgpack/pack_h264.py / pack.py 参数、产物、manifest 字节保持一致。
+// 与 tools/bgzpack/python/pack_h264.py / pack.py 参数、产物、manifest 字节保持一致。
 package main
 
 import (
@@ -28,7 +28,7 @@ import (
 	"bgzloop/tools/bgzpack/internal/toolchain"
 )
 
-var version = "2.0.0"
+var version = "0.1.0"
 
 func main() {
 	server.Version = version
@@ -51,8 +51,14 @@ func run(args []string) int {
 		return cmdDoctor(args[1:])
 	case "inspect":
 		return cmdInspect(args[1:])
+	case "unpack":
+		return cmdUnpack(args[1:])
 	case "ui", "gui":
 		return cmdUI(args[1:])
+	case "view":
+		return cmdView(args[1:])
+	case "probe":
+		return cmdProbe(args[1:])
 	case "convert", "pack":
 		return cmdConvert(args[1:])
 	default:
@@ -75,7 +81,11 @@ const usage = `bgzpack — 把视频转成 BGZLoop 的 .bgz 循环背景帧包
   bgzpack convert <input> -o <output.bgz> [参数…]     转换（省略 -o 时输出到输入同目录 <stem>.bgz）
   bgzpack convert <input> -o out.bgz --codec webp    逐帧 WebP 帧包（兼容优先，需要 cwebp）
   bgzpack ui [--port 17863] [--no-open]              启动本地图形界面（浏览器打开）
+  bgzpack view [file.bgz|video.mp4] [--port 17864] [--no-open]
+                                                     独立查看器（拖放播放 webp/h264/原片，同 tools/bgzpack/view.html）
+  bgzpack probe [--port 17865] [--no-open]           终端能力自检（WebCodecs / H.264 / Worker，可拖入 .bgz 实测）
   bgzpack inspect <file.bgz>                         校验已有 .bgz 的结构
+  bgzpack unpack <file.bgz> [-o dir] [--frame N]     解出 webp 帧包的逐帧 WebP 与 manifest.json
   bgzpack doctor                                     检查 ffmpeg / ffprobe / cwebp
   bgzpack version | help
 
@@ -164,6 +174,32 @@ func cmdInspect(args []string) int {
 	if !res.OK {
 		return 1
 	}
+	return 0
+}
+
+func cmdUnpack(args []string) int {
+	fs := flag.NewFlagSet("unpack", flag.ContinueOnError)
+	output := fs.String("o", "", "output directory")
+	fs.StringVar(output, "output", "", "output directory")
+	frame := fs.Int("frame", -1, "extract only frame N (0-based)")
+	flags, pos := splitArgs(args, map[string]bool{"h": true, "help": true})
+	if err := fs.Parse(append(flags, pos...)); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "用法: bgzpack unpack <file.bgz> [-o dir] [--frame N]")
+		return 2
+	}
+	var fp *int
+	if *frame >= 0 {
+		fp = frame
+	}
+	res, err := bgz.Unpack(bgz.UnpackOptions{Input: fs.Arg(0), Output: *output, Frame: fp})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bgzpack: %v\n", err)
+		return 1
+	}
+	emitJSON(res)
 	return 0
 }
 
@@ -286,6 +322,73 @@ func cmdConvert(args []string) int {
 		return 1
 	}
 	emitJSON(summary)
+	return 0
+}
+
+func cmdView(args []string) int {
+	fs := flag.NewFlagSet("view", flag.ContinueOnError)
+	port := fs.Int("port", 0, "本地端口（0 = 自动，默认 17864）")
+	noOpen := fs.Bool("no-open", false, "不自动打开浏览器")
+	flags, pos := splitArgs(args, map[string]bool{"no-open": true, "h": true, "help": true})
+	if err := fs.Parse(append(flags, pos...)); err != nil {
+		return 2
+	}
+	if fs.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, "用法: bgzpack view [file.bgz|video.mp4] [--port N] [--no-open]")
+		return 2
+	}
+	file := ""
+	if fs.NArg() == 1 {
+		file = fs.Arg(0)
+		if st, err := os.Stat(file); err != nil || st.IsDir() {
+			fmt.Fprintf(os.Stderr, "bgzpack: 文件不存在或不是普通文件: %s\n", file)
+			return 1
+		}
+	}
+	v := server.NewViewer(server.ViewerConfig{
+		Port: *port, OpenBrowser: !*noOpen, File: file,
+	})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintln(os.Stderr, "bgzpack 查看器已启动（仅监听本机，Ctrl+C 退出；/probe 为能力自检）")
+	err := v.ListenAndServe(ctx, func(url string) {
+		fmt.Fprintf(os.Stderr, "→ %s\n", url)
+		if file != "" {
+			fmt.Fprintf(os.Stderr, "  自动加载: %s\n", file)
+		}
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bgzpack: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func cmdProbe(args []string) int {
+	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
+	port := fs.Int("port", 0, "本地端口（0 = 自动，默认 17865）")
+	noOpen := fs.Bool("no-open", false, "不自动打开浏览器")
+	flags, pos := splitArgs(args, map[string]bool{"no-open": true, "h": true, "help": true})
+	if err := fs.Parse(append(flags, pos...)); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(os.Stderr, "用法: bgzpack probe [--port N] [--no-open]")
+		return 2
+	}
+	v := server.NewViewer(server.ViewerConfig{
+		Port: *port, OpenBrowser: !*noOpen, StartPath: "probe",
+	})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintln(os.Stderr, "bgzpack 能力自检已启动（仅监听本机，Ctrl+C 退出；检测 WebCodecs / H.264 / Worker，可拖入 .bgz 实测解码）")
+	err := v.ListenAndServe(ctx, func(url string) {
+		fmt.Fprintf(os.Stderr, "→ %s\n", url)
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "bgzpack: %v\n", err)
+		return 1
+	}
 	return 0
 }
 

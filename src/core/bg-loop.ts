@@ -3,7 +3,7 @@
  *
  * 设计目标：在无头、无 GPU、CPU 被推流编码挤占的页面里，以最低开销循环播放一段背景动画。
  *
- *  - 数据格式：`webp` 帧包（`.bgz` 单文件容器，见 docs/SPEC-webp.md、bgpack/pack.py），
+ *  - 数据格式：`webp` 帧包（`.bgz` 单文件容器，见 docs/SPEC-webp.md、tools/bgzpack/python/pack.py），
  *    magic "webp" + manifest + 每帧独立 WebP 静帧；兼容旧版 magic "BGZ1"。
  *  - 解码：createImageBitmap 在解码线程池完成；预解码 ahead 帧进环形缓冲，滑出窗口立即 close()。
  *  - 调度：墙钟取帧号；同一帧不重绘；解码没跟上就保持上一帧并记 missed，绝不在渲染回调里 await。
@@ -11,7 +11,7 @@
  *          默认 backing='viewport' 在 canvas 内直接输出到视口像素尺寸，避免合成器逐帧做整屏缩放栅格化。
  *
  * 用法：
- *   <script type="module" src="bgpack/bg-loop.js"></script>
+ *   <script type="module" src="tools/bgzpack/internal/server/web/bg-loop.js"></script>
  *   <bg-loop src="assets/webp/bg.bgz"></bg-loop>
  *
  *   import { BgLoop } from 'bgzloop';

@@ -1,21 +1,19 @@
 #!/usr/bin/env bash
-# BGZLoop 一键测试：webp 规范单测 + h264 单测 + 统一查看器 E2E + 组件 E2E + h264 播放器 E2E + 后台/前台切换 E2E + 报告构建
+# BGZLoop 一键测试：webp 规范单测 + h264 单测 + 统一查看器 E2E + 组件 E2E + h264 播放器 E2E + 后台/前台切换 E2E
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-echo "[1/7] webp 帧包规范与转换器单测"
+echo "[1/6] webp 帧包规范与转换器单测"
 python3 tests/test_spec.py
-echo "[2/7] h264 帧包规范与 pack_h264 单测"
+echo "[2/6] h264 帧包规范与 pack_h264 单测"
 python3 tests/test_h264_spec.py
-echo "[3/7] 统一查看器 E2E（view.html：file://，.bgz 嗅探 / 重复载入 / 切换后备 / 暂停恢复 / view-video.html 旧链接跳转）"
+echo "[3/6] 统一查看器 E2E（view.html：file://，.bgz 嗅探 / 重复载入 / 切换后备 / 暂停恢复 / view-video.html 旧链接跳转）"
 node tests/test_view.mjs
-echo "[4/7] 前端组件 E2E（Worker / 暂停恢复 / 切换后备 / 坏帧容错）"
+echo "[4/6] 前端组件 E2E（Worker / 暂停恢复 / 切换后备 / 坏帧容错）"
 node tests/test_demo.mjs
-echo "[5/7] h264 播放器 E2E（view.html / BgVideo / <bg-video> / 循环两轮 / 错误分支 / 旧 magic 兼容）"
+echo "[5/6] h264 播放器 E2E（view.html / BgVideo / <bg-video> / 循环两轮 / 错误分支 / 旧 magic 兼容）"
 node tests/test_bgvideo.mjs
-echo "[6/7] 后台/前台切换 E2E（visibilitychange 停表 / 回前台续播 / 无 resync 风暴 / 无 visibility 时时钟补差）"
+echo "[6/6] 后台/前台切换 E2E（visibilitychange 停表 / 回前台续播 / 无 resync 风暴 / 无 visibility 时时钟补差）"
 node tests/test_visibility.mjs
-echo "[7/7] 对比报告生成"
-python3 report/build_report.py > /dev/null
 echo "ALL PASS"

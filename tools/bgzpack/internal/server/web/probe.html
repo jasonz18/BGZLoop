@@ -1253,7 +1253,7 @@ window.__bgzVideo={BgVideo,parseBgzH264,sniffBgz};
     if(magic==='webp' || magic==='BGZ1'){
       playerBusy=false;
       R.decode={skipped:'webp pack', magic, bytes:buf.byteLength};
-      setVerdict('ok','这是 webp 帧包（magic '+magic+'）—— 不依赖 WebCodecs', 'webp 帧包用 createImageBitmap 逐帧解码，任何 Chromium 都能播；本页只测 h264 帧包，请用 bgpack/view.html 播放它');
+      setVerdict('ok','这是 webp 帧包（magic '+magic+'）—— 不依赖 WebCodecs', 'webp 帧包用 createImageBitmap 逐帧解码，任何 Chromium 都能播；本页只测 h264 帧包，请用 tools/bgzpack/view.html 播放它');
       $('decstat').textContent='已跳过：'+f.name+' 是 webp 帧包，无需 H.264 解码测试';
       $('json').textContent=JSON.stringify(R,null,1);
       return;

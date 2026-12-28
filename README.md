@@ -13,38 +13,39 @@
 ## 快速开始
 
 ```bash
-# 1. 视频 → webp 帧包（同时生成首帧静图 bg.poster.webp）
-python3 bgpack/pack.py background.mp4 -o assets/webp/bg.bgz --height 540 --fps 10 --quality 70
+# 1. 视频 → webp 帧包（同时生成首帧静图 bg.poster.webp；无需 Python）
+npx bgzpack convert background.mp4 -o assets/webp/bg.bgz --codec webp --height 540 --fps 10 --quality 70
 
 # 2. 页面接入（无需打包器、零依赖）
 #    <bg-loop src="assets/webp/bg.bgz"></bg-loop>
-#    <script type="module" src="bgpack/bg-loop.js"></script>
+#    <script type="module" src="tools/bgzpack/internal/server/web/bg-loop.js"></script>
 
 # 3. 本地可视化查看（双击打开也可，无需服务器）
-python3 bgpack/build_view.py     # 如需重新生成独立查看器
-open bgpack/view.html            # 拖入任意 .bgz 即循环播放（webp / h264 自动分流）
+open tools/bgzpack/view.html            # 拖入任意 .bgz 即循环播放（webp / h264 自动分流）
 
-# 4. 解包逐帧查看
-python3 bgpack/unpack.py assets/webp/bg.bgz -o out/frames --sheet out/contact.png
+# 4. 解包逐帧查看（导出 f0000.webp… 与 manifest.json）
+npx bgzpack unpack assets/webp/bg.bgz -o out/frames
 ```
+
+`npx bgzpack` 来自 `npm install bgzloop` 随包分发的 Go 单文件二进制（跨平台自动选择）；在本仓库源码目录里等价命令为 `node bin/bgzpack.mjs …`。
 
 h264 帧包（H.264 码流 + WebCodecs，体积更小，需要支持 `VideoDecoder` 与 H.264 的 Chrome）：
 
 ```bash
-# 视频 → h264 帧包（默认 GOP gop15/crf23；同时生成 bg.poster.webp）
-python3 bgpack/pack_h264.py background.mp4 -o assets/h264/bg.bgz --height 540 --fps 15
+# 视频 → h264 帧包（默认 codec=h264、GOP gop15/crf23；同时生成 bg.poster.webp）
+npx bgzpack convert background.mp4 -o assets/h264/bg.bgz --height 540 --fps 15
 
 # 页面接入（无需打包器）
 #    <bg-video src="assets/h264/bg.bgz"></bg-video>
-#    <script type="module" src="bgpack/bg-video.js"></script>
+#    <script type="module" src="tools/bgzpack/internal/server/web/bg-video.js"></script>
 
-open bgpack/view.html           # 同一个查看器：拖入任意 .bgz（webp / h264 / 旧 BGZ1·BGZ2 均可）；.mp4/.webm 原片走原生 <video> 作画质对照
-open bgpack/probe.html          # 终端能力自检（P0）：WebCodecs / H.264 / Worker，可拖入 .bgz（h264 帧包）实测解码，结果一键复制
+open tools/bgzpack/view.html           # 同一个查看器：拖入任意 .bgz（webp / h264 / 旧 BGZ1·BGZ2 均可）；.mp4/.webm 原片走原生 <video> 作画质对照
+open tools/bgzpack/probe.html          # 终端能力自检（P0）：WebCodecs / H.264 / Worker，可拖入 .bgz（h264 帧包）实测解码，结果一键复制
 ```
 
-`bgpack/view-video.html` 已不再重复打包：它只是约 0.7 KB 的跳转壳，旧链接/书签会自动跳到 `view.html`。
+`tools/bgzpack/view-video.html` 已不再重复打包：它只是约 0.7 KB 的跳转壳，旧链接/书签会自动跳到 `view.html`。
 
-也可直接看 `demo/index.html`（webp 帧包，`python3 -m http.server 8080` → `http://localhost:8080/demo/`）、`demo/video.html`（h264 帧包）与 `report/index.html`（可行性报告与全量对比数据）。
+也可直接看 `tools/bgzpack/view.html`（离线查看器：拖入任意 `.bgz` 即循环播放）。
 
 ## 作为 npm 三方包使用
 
@@ -161,16 +162,19 @@ props 与 Vue 版一致，回调使用 `onReady` / `onError` / `onDecodeError` /
 ## 打包与发布
 
 ```bash
-npm run build       # esbuild 产出 dist/（ESM + CJS + Vue 入口 + .d.ts）
-npm pack            # 生成 bgzloop-2.0.0.tgz，发布前预览包内容
+npm run build       # esbuild 产出 dist/（ESM + CJS + Vue/React 入口 + .d.ts）
+npm run copy:cli    # 把 6 平台 Go 二进制同步到 bin/（prepack 自动执行）
+npm pack            # 生成 bgzloop-0.1.0.tgz，发布前预览包内容
 npm publish         # 发布到 npm（prepublishOnly 自动执行 build + test）
 ```
 
-`package.json` 的 `exports` 映射：`bgzloop` / `bgzloop/core` → `dist/bgzloop.{js,cjs}`，`bgzloop/vue` → `dist/vue.{mjs,cjs}`，`bgzloop/react` → `dist/react.{mjs,cjs}`，`bgzloop/bgpack/bg-loop.js`、`bgzloop/bgpack/bg-video.js`、`bgzloop/pack.py`、`bgzloop/unpack.py`、`bgzloop/pack_h264.py`、`bgzloop/view.html`、`bgzloop/spec-webp`（`docs/SPEC-webp.md`）、`bgzloop/spec-h264`（`docs/SPEC-h264.md`）、`bgzloop/spec`（= spec-webp）与 `bgzloop/assets/*` 指向对应源资源。
+`package.json` 的 `exports` 映射：`bgzloop` / `bgzloop/core` → `dist/bgzloop.{js,cjs}`，`bgzloop/vue` → `dist/vue.{mjs,cjs}`，`bgzloop/react` → `dist/react.{mjs,cjs}`，`bgzloop/bgzpack`（→ `bin/bgzpack.mjs`，跨平台 Go CLI 启动器）、`bgzloop/bin/*`（各平台预编译二进制）、`bgzloop/bgpack/bg-loop.js`、`bgzloop/bgpack/bg-video.js`（→ `tools/bgzpack/internal/server/web/bg-{loop,video}.js`，旧 specifier 保持不变）、`bgzloop/view.html`（→ `tools/bgzpack/view.html`）、`bgzloop/spec-webp`（`docs/SPEC-webp.md`）、`bgzloop/spec-h264`（`docs/SPEC-h264.md`）、`bgzloop/spec`（= spec-webp）与 `bgzloop/assets/*` 指向对应源资源。`bin` 字段注册 `bgzpack` 命令，`files` 只列出查看器与浏览器运行时所需的 `tools/bgzpack/` 产物：**npm 包不含任何 Python 脚本或导出，消费者只需 Go 二进制（随包）与 ffmpeg/ffprobe/cwebp**。
+
+源码侧的 Python 参考实现（`pack.py` / `pack_h264.py` / `pack_delta.py` / `unpack.py`）已统一迁到 `tools/bgzpack/python/`，仅作为 Go 版逐字节对照基准与维护脚本使用，不随 npm 包分发；查看器生成脚本为 `tools/bgzpack/scripts/build_view.py`。
 
 ## 客户交付：bgzpack（Go 单文件 CLI + 本地 UI）
 
-客户不想装 Python / 不想敲命令时，用 `tools/bgzpack/` 下的 Go 工具：一个约 3 MB 的可执行文件，既是 CLI 也是本地图形界面；参数与 `pack_h264.py` / `pack.py` 一一对应，**同环境下产物逐字节一致**（`scripts/test.sh` 守护）。
+不需要 Python / Go 环境：npm 安装后 `npx bgzpack` 即调起随包的 Go 工具；也可单独下载 `tools/bgzpack/` 产出的单文件可执行文件（约 3–7 MB，不含随包 ffmpeg 时），既是 CLI 也是本地图形界面。参数与源码侧 `pack_h264.py` / `pack.py` 一一对应，**同环境下产物逐字节一致**（`scripts/test.sh` 守护），`unpack` 逐帧结果与 `unpack.py` 逐字节一致。
 
 ```bash
 cd tools/bgzpack
@@ -178,10 +182,13 @@ go test ./...                       # Go 单测（切 AU / 容器 / server 路�
 bash scripts/test.sh                # 单测 + 与 Python 版逐字节对比（h264×4 组 + webp）+ 规范断言
 bash scripts/build-release.sh       # 交叉编译 macOS / Windows / Linux × amd64/arm64 → dist/*.zip
 
-# CLI（用法等价于 python3 bgpack/pack_h264.py …）
+# CLI（convert / inspect / unpack / doctor / ui / view / probe / version）
 ./dist/darwin_amd64/bgzpack convert assets/src/bg.mp4 -o assets/h264/bg.bgz --height 540 --fps 15
 ./dist/darwin_amd64/bgzpack convert assets/src/bg.mp4 -o assets/webp/bg.bgz --codec webp --height 540 --fps 10
 ./dist/darwin_amd64/bgzpack inspect assets/h264/bg.bgz
+./dist/darwin_amd64/bgzpack unpack assets/webp/bg.bgz -o out/frames
+./dist/darwin_amd64/bgzpack view assets/h264/bg.bgz     # 独立查看器（拖放播放 webp/h264/原片，同 tools/bgzpack/view.html）
+./dist/darwin_amd64/bgzpack probe                       # 终端能力自检（WebCodecs / H.264 / Worker，可拖入 .bgz 实测）
 ./dist/darwin_amd64/bgzpack doctor
 
 # 图形界面（双击可执行文件等价于 ui；自动打开 http://127.0.0.1:17863/，仅监听本机）
@@ -202,15 +209,14 @@ bash scripts/build-release.sh       # 交叉编译 macOS / Windows / Linux × am
 
 | 模块 | 位置 | 说明 |
 | --- | --- | --- |
-| ① 转换方式 | `bgpack/pack.py` | ffmpeg 解帧 → cwebp 编码独立 WebP → `webp` 帧包；支持尺寸/fps/q/片段/色彩矩阵、确定性输出、首尾循环接缝诊断、poster 导出 |
-| ①' h264 转换与播放 | `bgpack/pack_h264.py`、`docs/SPEC-h264.md`、`src/core/bg-video.ts`、`bgpack/view.html` | mp4 → `h264` 帧包（H.264 Annex-B 按 AU 切片 + manifest + poster，`-fflags +bitexact` 确定性）；`BgVideo` / `<bg-video>`：VideoDecoder 单解码器无 flush 循环、`fed` 全局单调 timestamp、`decodeQueueSize<6` 背压、窗口外 `VideoFrame` 即时 `close()`；Worker+OffscreenCanvas 默认、主线程同引擎降级 |
+| ① 转换方式 | `bin/bgzpack.mjs`、`tools/bgzpack/internal/bgz/webp.go`（源码侧参考实现 `tools/bgzpack/python/pack.py`） | Go CLI `convert --codec webp`：ffmpeg 解帧 → cwebp 编码独立 WebP → `webp` 帧包；支持尺寸/fps/q/片段/色彩矩阵、确定性输出、poster 导出；npm 包随附 6 平台二进制，无需 Python |
+| ①' h264 转换与播放 | `tools/bgzpack/internal/bgz/h264.go`、`docs/SPEC-h264.md`、`src/core/bg-video.ts`、`tools/bgzpack/view.html` | Go CLI 默认 `convert` 生成 `h264` 帧包（H.264 Annex-B 按 AU 切片 + manifest + poster，`-fflags +bitexact` 确定性）；`BgVideo` / `<bg-video>`：VideoDecoder 单解码器无 flush 循环、`fed` 全局单调 timestamp、`decodeQueueSize<6` 背压、窗口外 `VideoFrame` 即时 `close()`；Worker+OffscreenCanvas 默认、主线程同引擎降级 |
 | ② 文件规范 | `docs/SPEC-webp.md`、`docs/SPEC-h264.md` | `.bgz` 统一容器：magic 标识 codec（`webp` / `h264`）、小端头、manifest、u32 偏移表、独立 WebP 帧 / Annex-B 访问单元、播放/循环语义、校验清单、STORE zip 兼容变体；读取端兼容旧 magic `BGZ1` / `BGZ2` |
 | ③ 前端组件 | `src/core/bg-loop.ts`、`src/core/bg-video.ts`、`src/core/bgz-magic.ts` | TypeScript 严格模式实现：`<bg-loop>`/`<bg-video>` 自定义元素 + `BgLoop`/`BgVideo` 类；Worker+OffscreenCanvas 默认，主线程回退；环形预解码缓冲、墙钟取帧、丢帧不阻塞、坏帧容错；`sniffBgz` 统一嗅探 magic；页面切后台自动停表（`visibilitychange`）、单拍间隔 >64ms 视为挂起不计入时间轴，回到前台从原帧续播（详见 FAQ「页面切到后台一段时间，回来会卡顿吗？」） |
-| ④ 本地可视化 | `bgpack/view.html`、`bgpack/probe.html`、`bgpack/unpack.py`、`demo/` | 独立拖放播放器（`file://` 直接打开，`.bgz` 按 magic 自动选引擎，mp4 原片走原生 `<video>` 对照）、终端能力自检、解包与缩略图拼图、`demo/index.html`（webp）与 `demo/video.html`（h264）实播演示 |
+| ④ 本地可视化 | `tools/bgzpack/view.html`、`tools/bgzpack/probe.html`、`tools/bgzpack/scripts/build_view.py`、`tools/bgzpack/internal/bgz/unpack.go` | 独立拖放播放器（`file://` 直接打开，或 `bgzpack view` 启动本地服务；`.bgz` 按 magic 自动选引擎，mp4 原片走原生 `<video>` 对照）、终端能力自检、查看器生成脚本、Go CLI `unpack` 逐帧解包（与 `tools/bgzpack/python/unpack.py` 逐字节一致；缩略图拼图仅源码侧 Python Pillow） |
 | ④' npm 包与框架示例 | `src/`、`tsconfig.json`、`scripts/build.mjs`、`examples/vue3/`、`examples/react/` | 全 TypeScript 源码（ESM/CJS 双格式 + `tsc` 生成声明）、Vue 3 / React 组件 `BgLoopView`、安装插件、以三方包方式接入的 Vite 示例 |
 | ⑤ 测试用例 | `tests/run_all.sh`、`tests/test_spec.py`、`tests/test_h264_spec.py`、`tests/test_view.mjs`、`tests/test_demo.mjs`、`tests/test_bgvideo.mjs`、`tests/test_visibility.mjs` | webp 帧包单测 9 项（含旧 magic `BGZ1` 兼容）+ h264 帧包单测 7 项（含旧 magic `BGZ2` 兼容）+ 统一查看器 E2E + 组件 E2E（含旧 magic 运行时兼容）+ h264 播放器 E2E（循环两轮、暂停/恢复、resize、backing、`no-webcodecs`/`unsupported-codec`、损坏流 `decode-error`、`<bg-video>`）+ 后台/前台切换 E2E（隐藏停表、回前台 0 丢帧 0 重置、无 `visibilitychange` 时时钟补差不触发 resync 风暴） |
-| ⑥ 对比测试 | `research/bench/`、`report/index.html`、`docs/BENCHMARK.md` | 24 个候选格式/档位的 headless 基准台、CDP CPU/主线程/抖动采样、3 轮交错中位数、h264 `--seam` 接缝采样、自动生成的对比报告 |
-| ⑦ 客户交付转换器 | `tools/bgzpack/`、`tools/bgzpack/scripts/` | Go 单文件 CLI + 本地 Web UI（`convert` / `inspect` / `doctor` / `ui`），复刻 `pack_h264.py` / `pack.py` 参数与产物并逐字节对齐；内嵌 `<bg-video>` / `<bg-loop>` 实时预览；`build-release.sh` 交叉编译 macOS / Windows / Linux（amd64 + arm64） |
+| ⑥ Go 转换器 / 随包 CLI | `tools/bgzpack/`、`tools/bgzpack/scripts/`、`bin/bgzpack.mjs` | Go 单文件 CLI + 本地 Web UI + 独立查看器 + 能力自检（`convert` / `inspect` / `unpack` / `doctor` / `ui` / `view` / `probe`），复刻 `tools/bgzpack/python/` 下 `pack_h264.py` / `pack.py` / `unpack.py` 的参数与产物并逐字节对齐，`view` 与 `tools/bgzpack/view.html` 同源；内嵌 `<bg-video>` / `<bg-loop>` 实时预览；`build-release.sh` 交叉编译 macOS / Windows / Linux（amd64 + arm64），`copy-cli.mjs` 同步进 npm 包 `bin/` |
 | 设计文档 | `docs/DESIGN.md`、`docs/FAQ.md` | 架构取舍（viewport vs source、Worker vs 主线程）、调参与常见问题 |
 | 成品示例 | `assets/webp/{bg,demo2}.bgz`、`assets/h264/{bg,demo2,bg.1080p}.bgz` + 各自 `<stem>.poster.webp`；原片在 `assets/src/` | 复杂粒子光球与平滑渐变波纹的 webp 帧包（5.08 MB / 0.86 MB）与 h264 帧包（3.90 MB / 0.96 MB / 1080p 10.41 MB）实际转换产物 |
 
@@ -218,58 +224,80 @@ bash scripts/build-release.sh       # 交叉编译 macOS / Windows / Linux × am
 
 ```
 BGZLoop/
-├── README.md / package.json / tsconfig.json / LICENSE / .gitignore
-├── src/                # 全 TypeScript 源码（strict）
-│   ├── core/bgz-magic.ts # .bgz magic（webp / h264）与统一嗅探 sniffBgz
-│   ├── core/bg-loop.ts # webp 帧包运行时：BgLoop 类 + <bg-loop> 自定义元素 + parseBgz
-│   ├── core/bg-video.ts # h264 帧包运行时：BgVideo 类 + <bg-video> 自定义元素 + parseBgzH264 + WebCodecs 引擎
-│   ├── index.ts        # 主入口
-│   ├── plugin.ts       # Vue 安装插件 + isBgLoopTag
-│   ├── vue/BgLoopView.ts    # Vue 3 组件
-│   └── react/BgLoopView.tsx # React 组件
-├── scripts/            # 构建脚本：build.mjs（esbuild + tsc 声明 + 兼容入口）
-├── examples/vue3/      # Vue 3 + Vite 示例（以三方包方式安装 bgzloop）
-├── examples/react/     # React + Vite 示例（以三方包方式安装 bgzloop）
-├── bgpack/             # 核心包：pack.py / pack_h264.py / unpack.py / bg-loop.js · bg-video.js(生成) / build_view.py / view.html（统一查看器）· view-video.html(旧链接跳转壳) · probe.html
-├── assets/             # 成品素材
-│   ├── src/            # 源视频：bg.mp4、demo2.mp4（不随 npm 发布）
-│   ├── webp/           # webp 帧包：bg.bgz、demo2.bgz、bg.delta*.bgz + 各自 <stem>.poster.webp
-│   ├── h264/           # h264 帧包：bg.bgz、demo2.bgz、bg.1080p.bgz + 各自 <stem>.poster.webp
-│   │                   #   bg.1080p：1920×1080 / 15 fps / 194 帧 / GOP 15 / crf 23
-│   └── sample-unpacked/ # unpack.py 解包示例输出
-├── demo/               # 页面背景实播演示：index.html（webp 帧包）、video.html（h264 帧包，含 HUD）
-├── docs/               # SPEC-webp / SPEC-h264 / DESIGN / BENCHMARK / FAQ
-│   ├── PLAN-h264-WEBCODECS.md
-│   └── notes/          # 调研笔记
-├── report/             # 可行性报告与自动生成器
-├── tests/              # 一键测试、规范单测、浏览器 E2E、截图工具
-└── research/           # 调研与对比测试
-    ├── bench/          # headless 基准台、用例与原始数据（历史数据文件名沿用 bgz2*.json）
-    ├── assets/         # 候选格式资产（各 profile 的 pack.bgz / pack.zip；h264/ 下为 h264 帧包）
-    ├── frames/         # 画质对比图与拼图
-    ├── gen_assets.py   # 候选资产生成器（可重建各 profile 下可再生的 frames/ 目录）
-    └── analyze.py      # 基准结果汇总
+├── README.md / package.json / package-lock.json / tsconfig.json / LICENSE / .gitignore
+├── src/                       # 全 TypeScript 源码（strict）
+│   ├── index.ts               # 主入口（<bg-loop>、<bg-video>、parseBgz、parseBgzH264、sniffBgz 等）
+│   ├── plugin.ts              # Vue 安装插件 BgzLoop + isBgLoopTag
+│   ├── core/
+│   │   ├── bgz-magic.ts       # .bgz magic（webp / h264）与统一嗅探 sniffBgz
+│   │   ├── bg-loop.ts         # webp 帧包运行时：BgLoop 类 + <bg-loop> + parseBgz
+│   │   └── bg-video.ts        # h264 帧包运行时：BgVideo 类 + <bg-video> + parseBgzH264 + WebCodecs 引擎
+│   ├── vue/BgLoopView.ts      # Vue 3 组件
+│   └── react/BgLoopView.tsx   # React 组件
+├── bin/                       # npm 随包 Go CLI
+│   ├── bgzpack.mjs            # 跨平台启动器（npx bgzpack / bin 字段入口）
+│   └── <os>_<arch>/           # 6 平台预编译二进制（由 copy-cli.mjs 同步，已 gitignore）
+├── scripts/
+│   ├── build.mjs              # 构建：esbuild + tsc 声明 + 刷新 tools/bgzpack/internal/server/web/*.js
+│   └── copy-cli.mjs           # 把 tools/bgzpack/dist 的 6 平台二进制同步到 bin/
+├── examples/
+│   ├── vue3/                  # Vue 3 + Vite 示例（以三方包方式安装 bgzloop）
+│   └── react/                 # React + Vite 示例（以三方包方式安装 bgzloop）
+├── assets/                    # 成品素材
+│   ├── src/                   # 源视频：bg.mp4、demo2.mp4、demo2.poster.miora（不随 npm 发布）
+│   ├── webp/                  # webp 帧包：bg.bgz、demo2.bgz、bg.delta.bgz、bg.delta.1080p.bgz + 各自 <stem>.poster.webp
+│   ├── h264/                  # h264 帧包：bg.bgz、demo2.bgz、bg.1080p.bgz + 各自 <stem>.poster.webp
+│   │                          #   bg.1080p：1920×1080 / 15 fps / 194 帧 / GOP 15 / crf 23
+│   └── sample-unpacked/       # unpack.py 解包示例输出（f0030.webp + manifest.json）
+├── docs/
+│   ├── SPEC-webp.md / SPEC-h264.md   # 两类 .bgz 帧包规范
+│   ├── DESIGN.md / FAQ.md / BENCHMARK.md / PLAN-h264-WEBCODECS.md
+│   └── notes/                 # 调研笔记（.miora）
+├── tests/
+│   ├── run_all.sh             # 一键测试入口
+│   ├── test_spec.py / test_h264_spec.py       # webp / h264 容器与转换器单测
+│   ├── test_view.mjs / test_demo.mjs          # 统一查看器 E2E 与 webp 运行时冒烟（test_demo 自带内联测试页）
+│   ├── test_bgvideo.mjs / test_visibility.mjs # h264 播放器与前后台切换 E2E
+│   └── shot.mjs               # 截图工具
+├── tools/bgzpack/             # 客户交付：Go 单文件 CLI + 本地 Web UI + 独立查看器
+│   ├── main.go / go.mod / README.md
+│   ├── view.html / view-video.html / probe.html # 独立查看器、旧链接跳转壳与能力自检页（可双击打开；probe 命令直达 /probe）
+│   ├── python/                # Python 参考实现：pack.py / pack_h264.py / pack_delta.py / unpack.py（逐字节对照基准）
+│   ├── internal/
+│   │   ├── bgz/               # 容器读写、webp / h264 切分、inspect、unpack、能力探测（含 *_test.go）
+│   │   ├── server/            # 本地 UI 服务与路由 + viewer.go（含 *_test.go）
+│   │   │   └── web/           # 内嵌 UI 与运行时：index.html / view.html / probe.html / bg-loop.js / bg-video.js
+│   │   └── toolchain/         # ffmpeg / ffprobe / cwebp 查找与 go:embed 内嵌解包（bundle/）
+│   ├── scripts/               # test.sh / build-release.sh / build_view.py / sync-web.sh
+│   ├── docs/                  # UI 截图（ui-h264.png / ui-webp.png / ui-fullscreen.png）
+│   └── dist/                  # 交叉编译产物（各平台可执行文件与 *.zip，已 gitignore）
+└── dist/                      # npm run build 产物（ESM/CJS + Vue/React 入口 + types/，已 gitignore）
 ```
 
-> `research/assets/<profile>/frames/`（约 66 MB 逐帧 WebP 中间产物）未随项目迁移；需要逐帧原件时运行 `python3 research/gen_assets.py <profile>` 即可重建。
+`node_modules/`、`*.tgz` 与 `tools/bgzpack/third_party/` 为依赖或本地构建/随包工具目录，均已 gitignore，故不列入上表。
 
 ## 常用命令
 
 ```bash
 npm run typecheck        # TypeScript 严格类型检查
-npm run build            # 打包 dist/（ESM + CJS + Vue/React 入口 + tsc 生成的 .d.ts）并刷新 bgpack/bg-loop.js / bg-video.js
+npm run build            # 打包 dist/（ESM + CJS + Vue/React 入口 + tsc 生成的 .d.ts）并刷新 tools/bgzpack/internal/server/web/bg-loop.js / bg-video.js
+npm run build:cli        # 交叉编译 6 平台 Go 二进制到 tools/bgzpack/dist/
+npm run copy:cli         # 同步 6 平台二进制到 bin/（prepack 自动执行）
 npm pack                 # 生成可发布的 .tgz 包并预览内容
 npm test                 # 一键跑全部测试（或 bash tests/run_all.sh）
 npm run test:spec        # 仅规范与转换器单测
 npm run test:e2e         # 仅浏览器 E2E
-npm run bench            # 全量对比基准
-npm run report           # 重建 report/index.html
-npm run build:viewer     # 由 bg-loop.js / bg-video.js 重新生成 view.html（统一查看器）与 probe.html
-npm run convert -- assets/src/demo2.mp4 -o assets/webp/demo2.bgz --height 540 --fps 10
-python3 bgpack/pack_h264.py assets/src/bg.mp4 -o assets/h264/bg.bgz --height 540 --fps 15
-python3 bgpack/pack_h264.py assets/src/bg.mp4 -o assets/h264/bg.1080p.bgz --width 1920 --height 1080 --fps 15  # 1080p 版
-python3 research/gen_assets.py h264   # 重建 h264 基准素材（research/assets/h264/，已 gitignore）
+npm run test:go          # Go 单测 + 与源码侧 Python 版逐字节对比
+npm run build:viewer     # 源码维护：由 bg-loop.js / bg-video.js 重新生成 tools/bgzpack/view.html、probe.html 与内嵌副本
+npm run convert -- assets/src/demo2.mp4 -o assets/webp/demo2.bgz --height 540 --fps 10   # Go CLI（webp）
+npm run unpack -- assets/webp/bg.bgz -o out/frames                                      # Go CLI 解包
+npx bgzpack convert assets/src/bg.mp4 -o assets/h264/bg.bgz --height 540 --fps 15
+npx bgzpack convert assets/src/bg.mp4 -o assets/h264/bg.1080p.bgz --width 1920 --height 1080 --fps 15  # 1080p 版
+npx bgzpack view assets/webp/bg.bgz                                          # 独立查看器（拖放播放 /probe 能力自检）
+npx bgzpack probe                                                           # 终端能力自检（WebCodecs / H.264 / Worker，可拖入 .bgz 实测）
 ```
+
+用户侧转换与解包全部走 Go CLI（`npx bgzpack`），无需 Python；上表末尾及 `npm run build:viewer` / `test:spec` 中的 Python 仅用于源码维护与字节对照基准，不随 npm 包分发。
 
 ## 关键参数建议
 

@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
-const VIEW = path.join(ROOT, 'bgpack/view.html');
+const VIEW = path.join(ROOT, 'tools/bgzpack/view.html');
 const ASSETS = [
   ['h264', path.join(ROOT, 'assets/h264/bg.bgz')],
   ['webp', path.join(ROOT, 'assets/webp/bg.bgz')],

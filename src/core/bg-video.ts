@@ -2,7 +2,7 @@
  * bg-video.ts — `h264` 帧包（H.264 Annex-B，`.bgz` 单文件容器）播放组件：WebCodecs VideoDecoder + Worker + OffscreenCanvas
  *
  * 与 webp 帧包运行时（bg-loop.ts）保持同一套控制面与播放语义，差异只在解码与装帧：
- *  - 数据格式：`h264` 帧包（magic "h264"，兼容旧版 "BGZ2"；见 docs/SPEC-h264.md、bgpack/pack_h264.py），内含 manifest、AU 偏移表与 H.264 Annex-B 访问单元。
+ *  - 数据格式：`h264` 帧包（magic "h264"，兼容旧版 "BGZ2"；见 docs/SPEC-h264.md、tools/bgzpack/python/pack_h264.py），内含 manifest、AU 偏移表与 H.264 Annex-B 访问单元。
  *  - 解码：VideoDecoder（WebCodecs）在 Worker 内解码，无需 description（Annex-B 直喂），硬件加速策略 prefer-software（无 GPU 机器一致）。
  *  - 循环：单一解码器、`fed` 全局单调递增生成 timestamp、输出按 `outSeq % n` 回算索引、**不 flush、不建双解码器**（0 号 IDR 自带参考重置）。
  *  - 背压：decodeQueueSize < 6 才继续喂；dequeue 事件触发续喂；VideoFrame 窗口外立即 close()，最多保留 ahead + 2 个。
@@ -10,7 +10,7 @@
  *  - 能力探测：缺 VideoDecoder → error.code='no-webcodecs'；codec 不支持 → error.code='unsupported-codec'（调用方回退 webp 帧包或 poster）。
  *
  * 用法：
- *   <script type="module" src="bgpack/bg-video.js"></script>
+ *   <script type="module" src="tools/bgzpack/internal/server/web/bg-video.js"></script>
  *   <bg-video src="assets/h264/bg.bgz"></bg-video>
  *
  *   import { BgVideo } from 'bgzloop';
