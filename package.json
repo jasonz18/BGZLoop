@@ -64,8 +64,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
-    "prepack": "npm run build && npm run copy:cli",
-    "prepublishOnly": "npm run build && npm test",
+    "prepare": "node scripts/build.mjs",
+    "prepack": "node scripts/build.mjs",
+    "prepublishOnly": "npm run build && npm run copy:cli && npm test",
     "copy:cli": "node scripts/copy-cli.mjs",
     "convert": "node bin/bgzpack.mjs convert --codec webp",
     "unpack": "node bin/bgzpack.mjs unpack",
