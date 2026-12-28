@@ -7,12 +7,12 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 
-/** 让 Vue / React 入口复用已构建的核心包，避免两份 BgLoop / BgVideo 运行时 */
+/** 让 Vue / React 入口复用已构建的核心包（含 WEBP/H264 运行时与 sniffBgz），避免重复打包核心逻辑 */
 function coreExternal(target) {
   return {
     name: 'core-external',
     setup(b) {
-      b.onResolve({ filter: /core\/(bg-loop|bg-video)\.js$/ }, () => ({ path: target, external: true }));
+      b.onResolve({ filter: /core\/(bg-loop|bg-video|bgz-magic)\.js$/ }, () => ({ path: target, external: true }));
     },
   };
 }
